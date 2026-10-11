@@ -275,6 +275,19 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
 {
     if (closure.total_existing_lanes <= 0) return;
 
+    auto components = analyzeRoadComponents(graph,"I 5");
+
+    std::unordered_set<int> matching_vertices;
+
+    for (const auto& component : components)
+    {
+        if (component.direction == closure.direction && normalizeRoute(component.road_ref) == normalizeRoute(closure.route))
+        {
+            matching_vertices.insert(component.vertices.begin(),component.vertices.end());
+        }
+    }
+
+
     if (closure.lanes_closed.size() == closure.total_existing_lanes)
     {
         for (size_t i =0; i+ 1 < closure_path.size(); ++i)
@@ -282,22 +295,11 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
             int source = closure_path[i];
             int dest = closure_path[i+1];
 
-            const Vertex& source_vertex = graph[source];
-            const Vertex& dest_vertex = graph[dest];
-
-            std::string edge_direction = determinedirection(source_vertex.coordinates.first,source_vertex.coordinates.second,dest_vertex.coordinates.first,dest_vertex.coordinates.second);
+            if (!matching_vertices.count(source) || !matching_vertices.count(dest)) continue;
 
             Edge* e = graph.getEdge(source,dest);
 
-            if (edge_direction != closure.direction)
-            {
-                continue;
-            }
-
-            if (e!= nullptr)
-            {
-                e->travel_time = INF;
-            }
+            if (e != nullptr) e->travel_time = INF;
         }
     }
     else if (closure.lanes_closed.size() < closure.total_existing_lanes && closure.lanes_closed.size() >= 1)
@@ -312,22 +314,14 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
             int source = closure_path[i];
             int dest = closure_path[i+1];
 
-            const Vertex&  source_v = graph[source];
-            const Vertex& dest_v = graph[dest];
-
-
-            std::string edge_dir = determinedirection(source_v.coordinates.first,source_v.coordinates.second,dest_v.coordinates.first,dest_v.coordinates.second);
-
-            std::cout << "Caltrans direction: " << closure.direction << " | Edge direction: " << edge_dir << '\n';
-            if (edge_dir != closure.direction) continue;
-
+            if (!matching_vertices.count(source) || !matching_vertices.count(dest)) continue;
 
             Edge *e = graph.getEdge(source,dest);
 
 
             if (e != nullptr)
             {
-                e-> travel_time = e->base_travel_time / open;
+                e-> travel_time = e->travel_time / open;
             }
         }
 
@@ -344,21 +338,136 @@ bool isClosureActive(const ClosureData& closure, long long departure_epoch)
 
 void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,long long departure_epoch)
 {
+    int active_count = 0;
+    int nearby_count = 0;
+    int active_nearby_count =0;
+
+
     for(const auto& closure : closures)
     {
-        if(!isClosureActive(closure,departure_epoch)) continue;
+        bool active = isClosureActive(closure,departure_epoch);
+        if (active) ++active_count;
+
+
+        //DEBUG //
+
+        constexpr double MIN_LAT = 33.7934;
+        constexpr double MAX_LAT = 33.9764;
+        constexpr double MIN_LON = -118.0728;
+        constexpr double MAX_LON = -117.9772;
+
+        constexpr double MARGIN = 0.002;
+
+        auto insideArea = [&](double lat,double lon)
+        {
+            return lat >= MIN_LAT -MARGIN && lat<= MAX_LAT + MARGIN && lon >= MIN_LON - MARGIN && lon <= MAX_LON + MARGIN;
+        };
+
+        bool is_i5 = normalizeRoute(closure.route) == "5";
+        double closure_min_lat = std::min(closure.begin_lat,closure.end_lat);
+        double closure_max_lat = std::max(closure.begin_lat,closure.end_lat);
+        double closure_min_lon = std::min(closure.begin_lon,closure.end_lon);
+        double closure_max_lon = std::max(closure.begin_lon,closure.end_lon);
+
+
+        bool overlaps_area =
+            closure_max_lat >= MIN_LAT - MARGIN &&
+            closure_min_lat <= MAX_LAT + MARGIN &&
+            closure_max_lon >= MIN_LON - MARGIN &&
+            closure_min_lon <= MAX_LON + MARGIN;
+
+        if (is_i5 && overlaps_area)
+        {
+            std::cout <<"I-5 OVERLAPPING CLOSURE"
+                    << " | Active: "<< active
+                    << " | Direction: " <<closure.direction
+                    << " | Begin: " <<closure.begin_lat
+                    << ", "<< closure.begin_lon
+                    << " | End: "<< closure.end_lat
+                    << ", "<<closure.end_lon
+                    << '\n';
+        }
+
+
+
+
+
+        if (!insideArea(closure.begin_lat,closure.begin_lon) && !insideArea(closure.end_lat,closure.end_lon))
+        {
+            continue;
+        }
+
+        bool nearby = insideArea(closure.begin_lat,closure.begin_lon) || insideArea(closure.end_lat,closure.end_lon);
+
+        if (is_i5 && overlaps_area)
+        {
+            std::cout << "I-5 IN MAP"
+                    << " | Active: "<< active
+                    << " | Begin: " << closure.begin_lat
+                    << ", " << closure.begin_lon
+                    << " | End: " <<closure.end_lat
+                    << ", " << closure.end_lon
+                    << '\n';
+        }
+
+
+        if (nearby)
+        {
+            ++nearby_count;
+
+            std::cout << "NEARBY CLOSURE"
+                    << " | Route: "<< closure.route
+                    << " | Direction: "<< closure.direction
+                    << " | Active: "<<active
+                    << " | Begin: "<< closure.begin_lat
+                    << ", " << closure.begin_lon
+                    << " | End: "<<closure.end_lat
+                    << ", " << closure.end_lon
+                    << '\n';
+
+
+
+        }
+        if (active && nearby) ++active_nearby_count;
+        if(!active || !nearby) continue;
 
         int start = findNearbyVertexRoute(graph,closure.begin_lat,closure.begin_lon,MAX_SNAP_DISTANCE,closure.route);
         int end = findNearbyVertexRoute(graph,closure.end_lat,closure.end_lon,MAX_SNAP_DISTANCE,closure.route);
 
+        if (closures.size() == 1)
+        {
+            std::cout << "SNAP TEST"
+                    << " | Start: " << start
+                    << " | End: " << end << '\n';
+        }
         if (start == -1 || end == -1) continue;
 
         auto pathway = DistancebasedDijkstra(graph,start,end);
+
+        if (closures.size() == 1)
+        {
+            std::cout << "PATH TEST | vertices: " << pathway.path.size() << '\n';
+
+            std::cout << "Path: ";
+            for (int id : pathway.path) std::cout << id << " ";
+
+            std::cout << '\n';
+
+        }
+
         if (pathway.path.empty() || pathway.path[0] == -1) continue;
 
         applyClosure(graph,pathway.path,closure);
 
+
+
+
+
     }
+    std::cout <<"\nClosure SUMMARY\n"
+            << "Active closures: " << active_count << '\n'
+            << "Nearby closures: " << nearby_count << '\n'
+            << "Active nearby closures: "<< active_nearby_count << '\n';
 
 }
 
