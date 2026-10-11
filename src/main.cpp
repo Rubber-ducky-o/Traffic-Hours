@@ -27,6 +27,64 @@ int main(){
 
     applyHistoricalTraffic(graph,stations,historical,timestamp);
 
+    Edge* test_edge = graph.getEdge(1395,2021);
+
+    if (test_edge != nullptr)
+    {
+        std::cout << "\nHISTORICAL TRAFFIC EDGE TEST\n";
+        std::cout << "Edge: 1395 -> 2021\n";
+        std::cout << "Base travel time: "
+            <<test_edge->base_travel_time << " minutes\n";
+        std::cout << "Historical travel time: "
+            << test_edge->travel_time << " minutes\n";
+
+        auto test_route = a_star(graph,1395,2021);
+
+        std::cout << "A* travel time: "<< test_route.travel_time << " minutes\n";
+        std::cout << "A* path: ";
+
+        for (int vertex : test_route.path)
+        {
+            std::cout << vertex << " ";
+        }
+        std::cout << '\n';
+
+    }
+
+    Pathway long_route = a_star(graph,360,51);
+    std::cout << "\nMulti-Edge I-5 TEST\n";
+    std::cout << "Path: ";
+
+    for (int vertex : long_route.path)
+    {
+        std::cout << vertex << " ";
+
+    }
+
+    double base_time = 0.0;
+    double historical_time = 0.0;
+
+    for (size_t i = 0;i + 1< long_route.path.size(); ++i)
+    {
+        Edge* e = graph.getEdge(long_route.path[i],long_route.path[i+1]);
+
+        if (e != nullptr)
+        {
+            base_time +=e->base_travel_time;
+            historical_time += e->travel_time;
+        }
+
+
+    }
+
+    std::cout << "\nBase travel time: "<<base_time << " minutes\n";
+
+    std::cout << "Historical travel time: " << historical_time << " minutes\n";
+
+    std::cout << "A* reported time: "<< long_route.travel_time << " minutes\n";
+
+
+
     std::cout << "Historical traffic applied\n";
 
 

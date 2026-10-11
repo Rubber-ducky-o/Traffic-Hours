@@ -2,6 +2,7 @@
 #define TRAFFIC_H
 
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <string>
 
@@ -45,6 +46,22 @@ struct SpeedBucket
     int count;
 };
 
+struct MatchRoadSegment
+{
+    int source = -1;
+    int destination = -1;
+    double distance_from_station = INF;
+};
+
+struct RoadComponent
+{
+    std::vector<int> vertices;
+    std::string road_ref;
+    std::string direction = "Unknown";
+    std::string geographic_direction = "Unknown";
+
+};
+MatchRoadSegment findStationRoadSegment(const Graph& graph, const Station& station, const std::vector<RoadComponent>& components);
 using HistoricalData = std::unordered_map<int, std::vector<SpeedBucket>>;
 
 
@@ -75,4 +92,12 @@ std::string normalizeRoute(const std::string& route);
 int findNearbyVertexRoute(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route);
 
 std::string determinedirection(double source_latitude,double source_longitude, double destination_latitude,double destination_longitude);
+
+double distancetoSegment(double station_lat,double station_lon, double src_lat,double src_lon,double dest_lat,double dest_lon);
+
+MatchRoadSegment findClosestSegment(const Graph& graph, const Station& station);
+
+std::string getRoadTravelDirection(const Graph& graph, int source, int destination,const std::string& road_ref);
+std::vector<RoadComponent> analyzeRoadComponents(const Graph& graph, const std::string& road_ref);
+
 #endif

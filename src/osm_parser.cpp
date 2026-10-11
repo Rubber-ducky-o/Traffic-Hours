@@ -64,6 +64,21 @@ struct OSMHandler : public osmium::handler::Handler
         const char* name = way.tags().get_value_by_key("name");
         const char* ref = way.tags().get_value_by_key("ref");
 
+        if (ref != nullptr && std::string(ref) == "I 5")
+        {
+            std::cout
+            << "OSM I-5 WAY"<< way.id()
+            << " | name: " << (name ? name: "")
+            << " | destination: "
+            << (way.tags().get_value_by_key("destination") ? way.tags().get_value_by_key("destination") : "")
+            << " | destination::ref: "
+            << (way.tags().get_value_by_key("destination:ref") ? way.tags().get_value_by_key("destination:ref") : "")
+            << " | oneway: "
+            << (way.tags().get_value_by_key("oneway") ? way.tags().get_value_by_key("oneway") : "")
+            << '\n';
+        }
+
+
         std::string road_name = (name != nullptr) ? name : "";
         std::string road_ref = (ref != nullptr) ? ref : "";
 
@@ -84,7 +99,7 @@ struct OSMHandler : public osmium::handler::Handler
 
 
         const char* oneway = way.tags().get_value_by_key("oneway");
-        roadwayDirection direction = Twoway;
+        roadwayDirection direction = (std::string(highway) == "motorway") ? Forward : Twoway;
 
 
         if (oneway != nullptr)
@@ -99,6 +114,11 @@ struct OSMHandler : public osmium::handler::Handler
             {
                 direction = Reverse;
             }
+            else if (oneway_str == "no" || oneway_str == "0" || oneway_str == "false")
+            {
+                direction = Twoway;
+            }
+
         }
 
 
