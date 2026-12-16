@@ -71,11 +71,14 @@ const Vertex& Graph::operator[](int index) const
 
 int Graph::addVertex(std::string name,double lat,double longi)
 {
-    int id = vertices.size();
-    Vertex* existing = findVertex(name);
-    if (existing) return existing->id;
-    Vertex new_point(id,name,lat,longi);
-    vertices.push_back(new_point);
+    auto existing = vertex_lookup.find(name);
+    if (existing != vertex_lookup.end()) return existing->second;
+
+    int id = static_cast<int>(vertices.size());
+
+    vertices.emplace_back(id,name,lat,longi);
+    vertex_lookup.emplace(std::move(name),id);
+
     return id;
 }
 
@@ -103,13 +106,12 @@ const std::vector<Edge>& Graph::getNeighbors(int id) const
 
 //HELPER FUNCTIONS
 Vertex* Graph::findVertex(const std::string& name){
+    auto it = vertex_lookup.find(name);
 
+    if (it == vertex_lookup.end()) return nullptr;
 
-    for(auto& vertex : vertices)
-    {
-        if (vertex.name == name) return &vertex;
-    }
-    return nullptr;
+    return &vertices[it->second];
+
 }
 
 Edge* Graph::getEdge(int source,int destination)

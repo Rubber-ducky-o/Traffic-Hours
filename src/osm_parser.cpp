@@ -11,6 +11,8 @@
 #include <iostream>
 #include <unordered_map>
 #include <unordered_set>
+#include <chrono>
+
 
 
 enum roadwayDirection
@@ -187,7 +189,10 @@ struct RoadNodeCollector : public osmium::handler::Handler
 };
 void readOSM(const std::string& filename,Graph& graph)
 {
+    using Clock = std::chrono::steady_clock;
+
     std::unordered_set<long long> road_node_ids;
+    auto start = Clock::now();
 
     {
     osmium::io::Reader reader{
@@ -201,6 +206,10 @@ void readOSM(const std::string& filename,Graph& graph)
 
     reader.close();
     }
+    auto after_collect = Clock::now();
+    std::cout << "Road node collection: " <<std::chrono::duration<double>(after_collect - start).count() << " seconds\n";
+
+    std::cout << "Road node IDs collected: "<<road_node_ids.size() << '\n';
 
     {
         osmium::io::Reader reader{
@@ -214,6 +223,10 @@ void readOSM(const std::string& filename,Graph& graph)
 
         reader.close();
     }
+
+    auto after_graph = Clock::now();
+
+    std::cout << "Graph construction pass: "<<std::chrono::duration<double>(after_graph - after_collect).count() << " seconds\n";
 }
 
 int parseSpeedLimit(const char* maxspeed)

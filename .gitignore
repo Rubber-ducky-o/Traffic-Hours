@@ -2,6 +2,7 @@ build/
 external/
 data/
 sample_osm/
+cache/
 
 cmake-build-*/
 
@@ -18,6 +19,7 @@ sample_osm/socal-260924.osm.pbf
 *.obj
 *.a
 *.lib
+*.bin
 
 .vscode/
 
@@ -28,3 +30,4 @@ Desktop.ini
 
 .env
 .env.*
+build-release/

@@ -1,10 +1,76 @@
 #include <iostream>
 #include <vector>
 #include <ctime>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <queue>
+#include <random>
+#include <utility>
+#include <filesystem>
+#include <algorithm>
+
 #include "parser.h"
 #include "osm_parser.h"
 #include "algorithm.h"
 #include "traffic_modifier.h"
+#include "graph_cache.h"
+#include "route_utils.h"
+
+
+
+
+
+struct Dijkstrabenchmark
+{
+  double travel_time;
+  int vertices_explored;
+};
+
+Dijkstrabenchmark benchmark(const Graph& graph, int start,int goal)
+{
+  const double INF = std::numeric_limits<double>::infinity();
+
+  std::vector<double> dist(graph.size(),INF);
+
+  using QueueEntry = std::pair<double, int>;
+
+  std::priority_queue<QueueEntry,std::vector<QueueEntry>,std::greater<QueueEntry>> pq;
+
+  dist[start] = 0.0;
+  pq.push({0.0,start});
+
+  int explored = 0;
+
+  while(!pq.empty())
+  {
+    auto [cost,current] = pq.top();
+    pq.pop();
+
+    if (cost > dist[current]) continue;
+
+    ++explored;
+
+    if (current == goal) return {cost,explored};
+
+    for (const Edge& edge : graph.getNeighbors(current))
+    {
+      if (!std::isfinite(edge.travel_time) || edge.travel_time < 0) continue;
+
+      double new_cost = cost + edge.travel_time;
+
+      if (new_cost < dist[edge.destination])
+      {
+        dist[edge.destination] = new_cost;
+        pq.push({new_cost,edge.destination});
+
+      }
+    }
+  }
+  return {INF,explored};
+
+}
+
 
 
 int main(){
@@ -21,14 +87,161 @@ int main(){
 
     Graph graph;
 
-    readOSM("sample_osm/norwalk_expanded.osm",graph);
+    std::filesystem::create_directories("cache");
+
+    auto graph_start = std::chrono::steady_clock::now();
+
+    const std::string cach_file = "cache/norwalk_graph.bin";
+
+    if (loadGraphCache(cach_file,graph))
+    {
+      std::cout << "Loaded graph from cache\n";
+    }
+    else
+    {
+      std::cout << "Building graph from OSM . . .\n";
+      readOSM("sample_osm/norwalk_expanded.osm",graph);
+      if (!saveGraphCache(cach_file,graph))
+      {
+        std::cerr << "Warning : failed to save graph cache\n";
+      }
+      else
+      {
+        std::cout << "Graph cache save\n";
+      }
+
+    }
+    size_t edge_count = 0;
+    for (int i =0; i <graph.size(); ++i)
+    {
+      edge_count += graph.getNeighbors(i).size();
+    }
+    std::cout <<"TOTAL DIRECTED EDGES: " <<edge_count << '\n';
+
+    auto graph_end = std::chrono::steady_clock::now();
+    std::cout << "GRAPH LOADING TIME: " << std::chrono::duration<double>(graph_end - graph_start).count() << " seconds\n";
 
     std::cout << "Graph contains " << graph.size() <<" vertices\n";
 
     std::string timestamp = "10/02/2026 00:00:00";
+    auto traffic_start = std::chrono::steady_clock::now();
 
     applyHistoricalTraffic(graph,stations,historical,timestamp);
 
+    auto traffic_end = std::chrono::steady_clock::now();
+
+    std::cout << "Historical traffic processing time: "<< std::chrono::duration<double>(traffic_end - traffic_start).count() << " seconds\n";
+    std::cout << "\n =================== ROUTING BENCHMARK ====================\n";
+
+    constexpr int TARGET_ROUTES = 100;
+    constexpr int MAX_ATTEMPTS = 1000;
+
+    std::mt19937 rng(42);
+    std::uniform_int_distribution<int> random_vertex(0,graph.size() -1);
+
+    std::vector<double> astar_times;
+    std::vector<double> dijkstra_times;
+    std::vector<int> dijkstra_explored;
+    std::vector<int> astar_explored;
+
+    int mismatches = 0;
+    int unreachable = 0;
+    int attempts = 0;
+
+    while (static_cast<int>(astar_times.size()) < TARGET_ROUTES && attempts < MAX_ATTEMPTS)
+    {
+      ++attempts;
+
+      int start = random_vertex(rng);
+      int goal = random_vertex(rng);
+
+      if (start == goal) continue;
+
+      auto a_start = std::chrono::steady_clock::now();
+      int a_explored = 0;
+      Pathway astar_result = a_star(graph,start,goal,&a_explored);
+
+      auto a_end = std::chrono::steady_clock::now();
+
+      auto d_start = std::chrono::steady_clock::now();
+      Dijkstrabenchmark dijkstra_result = benchmark(graph,start,goal);
+      auto d_end = std::chrono::steady_clock::now();
+
+
+      if (!std::isfinite(dijkstra_result.travel_time))
+      {
+        ++unreachable;
+        continue;
+      }
+      double a_cost = astar_result.travel_time;
+      double d_cost = dijkstra_result.travel_time;
+      bool valid_astar_path = !astar_result.path.empty() && astar_result.path.front() == start && astar_result.path.back() == goal;
+
+      if (!valid_astar_path ||
+              !std::isfinite(a_cost) ||
+              std::abs(a_cost - d_cost) >
+                  1e-5 * std::max(1.0, std::abs(d_cost)))
+          {
+              ++mismatches;
+              continue;
+          }
+
+      double a_ms =std::chrono::duration<double, std::milli>(a_end - a_start).count();
+
+      double d_ms = std::chrono::duration<double, std::milli>(d_end - d_start).count();
+
+      astar_times.push_back(a_ms);
+      dijkstra_times.push_back(d_ms);
+      dijkstra_explored.push_back(dijkstra_result.vertices_explored);
+      astar_explored.push_back(a_explored);
+      }
+
+      auto average = [](const auto& values)
+      {
+          double sum = 0.0;
+          for (auto value : values)
+              sum += value;
+          return sum / values.size();
+      };
+
+      auto median = [](std::vector<double> values)
+      {
+          std::sort(values.begin(), values.end());
+
+          size_t n = values.size();
+          if (n % 2 == 1)
+              return values[n / 2];
+
+          return (values[n / 2 - 1] + values[n / 2]) / 2.0;
+      };
+
+      std::cout << "Attempts: " << attempts << '\n';
+      std::cout << "Unreachable pairs: " << unreachable << '\n';
+      std::cout << "Route-cost mismatches: " << mismatches << '\n';
+      std::cout << "Successful benchmark routes: "
+                << astar_times.size() << '\n';
+
+      if (!astar_times.empty())
+      {
+          std::cout << "A* average query: "
+                    << average(astar_times) << " ms\n";
+
+          std::cout << "Dijkstra average query: "
+                    << average(dijkstra_times) << " ms\n";
+
+          std::cout << "A* median query: "
+                    << median(astar_times) << " ms\n";
+
+          std::cout << "Dijkstra median query: "
+                    << median(dijkstra_times) << " ms\n";
+
+          std::cout << "Dijkstra average vertices explored: "
+                    << average(dijkstra_explored) << '\n';
+
+          std::cout << "A* average vertices explored: "<< average(astar_explored) << '\n';
+
+      }
+    std::cout << "===========================================================\n";
     bool found = false;
 
     for (int source =0; source < graph.size() && !found; ++ source)
@@ -57,6 +270,81 @@ int main(){
             }
         }
     }
+
+std::cout << "\nSEARCHING FOR SR-91 EDGE\n";
+bool found_91 = false;
+
+for (int source = 0;source < graph.size() && !found_91; ++source)
+{
+  for (const Edge& edge : graph.getNeighbors(source))
+  {
+    if (normalizeRoute(edge.road_ref) != "91") continue;
+
+    auto begin = graph[source].getcoords();
+    auto end = graph[edge.destination].getcoords();
+
+    std::cout << "SR-91 EDGE\n";
+    std::cout << "Source: " <<source
+          << " | " << begin.first
+          << ", " << begin.second << '\n';
+
+    std::cout << "Destination: " << edge.destination
+          << " | " << end.first
+          << ", " << end.second << '\n';
+
+
+    std::cout << "Travel time: " << edge.travel_time << '\n';
+
+    found_91 = true;
+    break;
+  }
+}
+
+if (!found_91) std::cout << "No SR-91 edges found.\n";
+
+std::cout << "\nSR-91 COMPONENT DIRECTIO TEST\n";
+
+auto components_91 = analyzeRoadComponents(graph,"SR-91");
+
+for (const auto& component : components_91)
+{
+  bool contains_source = false;
+  bool contains_destination = false;
+
+  for (int vertex : component.vertices)
+  {
+    if (vertex == 10) contains_source = true;
+    if (vertex == 98) contains_destination = true;
+
+    std::cout << "\nSR-91 COMPONENT SUMMARY\n";
+    int east_count = 0;
+    int west_count = 0;
+    int unknown_count = 0;
+
+    for (const auto& component : components_91)
+    {
+      if (component.direction == "East") ++east_count;
+      else if (component.direction == "West") ++west_count;
+      else
+        ++unknown_count;
+    }
+
+    std::cout << "Eastbound components: " << east_count << '\n';
+    std::cout << "Westbound components: " << west_count << '\n';
+    std::cout << "Unknown components: " << unknown_count << '\n';
+
+  }
+
+  if (contains_source && contains_destination)
+  {
+    std::cout << "SR-91 segment 10 -> 98\n";
+    std::cout << "Official direction: " << component.direction << '\n';
+    std::cout << "Component vertices: " << component.vertices.size() << '\n';
+
+    break;
+  }
+
+}
 
 
    // Edge* test_edge = graph.getEdge(1395,2021);
@@ -120,14 +408,22 @@ int main(){
 
     Edge* target = graph.getEdge(0,77310);
 
+    auto source_coords = graph[0].getcoords();
+    auto destination_coords = graph[77310].getcoords();
+
+    std::cout << "ACTUAL EDGE DIRECTION: "
+        <<determinedirection(source_coords.first,source_coords.second,destination_coords.first,destination_coords.second)
+        << '\n';
+
     if (target != nullptr)
     {
         double original_time = target->travel_time;
 
         auto begin = graph[0].getcoords();
         auto end = graph[77310].getcoords();
+        constexpr double OFFSET = 0.00005;
 
-        ClosureData test_closure("I-5", begin.first,begin.second,end.first,end.second,"South",{1,2},4,0LL,4102444800LL);
+        ClosureData test_closure("I-5", begin.first + OFFSET,begin.second+ OFFSET,end.first+ OFFSET,end.second+ OFFSET,"South",{1,2},4,0LL,4102444800LL);
 
         std::vector<ClosureData> test_closures = {test_closure};
 

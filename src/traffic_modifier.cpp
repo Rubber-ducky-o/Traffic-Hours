@@ -1,4 +1,5 @@
 #include "traffic_modifier.h"
+#include "route_utils.h"
 #include <iostream>
 #include <cctype>
 #include <fstream>
@@ -62,7 +63,28 @@ double getHistoricalSpeed(const HistoricalData& data, int station_id, const std:
 
 void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, const HistoricalData& historical,const std::string& timestamp)
 {
-    std::vector<RoadComponent> components = analyzeRoadComponents(graph,"I 5");
+    std::unordered_map<int,std::vector<const Station*>> stations_by_freeway;
+
+    for (const auto& station: stations)
+    {
+        if (station.freeway > 0)
+        {
+            stations_by_freeway[station.freeway].push_back(&station);
+        }
+    }
+    std::vector<RoadComponent> components;
+
+    for (const auto& [freeway,freeway_stations] : stations_by_freeway)
+    {
+        auto road_components = analyzeRoadComponents(graph, std::to_string(freeway));
+
+        for (const auto& component : road_components)
+        {
+            components.push_back(component);
+
+        }
+    }
+
 
     int updated_edge = 0;
 
@@ -72,6 +94,15 @@ void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, 
     {
         if (component.direction == "Unknown") continue;
         std::unordered_set<int> component_vertices(component.vertices.begin(),component.vertices.end());
+
+        int freeway = std::stoi(normalizeRoute(component.road_ref));
+
+        auto station_it = stations_by_freeway.find(freeway);
+
+        if (station_it == stations_by_freeway.end()) continue;
+
+        const auto& freeway_stations = station_it->second;
+
 
         for (int source : component.vertices)
         {
@@ -90,14 +121,16 @@ void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, 
                 double nearest_speed = -1.0;
                 int nearest_station = -1;
 
-                for (const auto& station : stations)
+                for (const Station* station_ptr : freeway_stations)
                 {
-                    if (station.freeway != 5) continue;
+                    const Station& station = *station_ptr;
 
                     std::string station_dir = station.direction;
 
                     if (station_dir == "N") station_dir = "North";
                     if (station_dir == "S") station_dir = "South";
+                    if (station_dir == "E") station_dir = "East";
+                    if (station_dir == "W") station_dir = "West";
 
                     if (station_dir != component.direction) continue;
 
@@ -275,7 +308,11 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
 {
     if (closure.total_existing_lanes <= 0) return;
 
-    auto components = analyzeRoadComponents(graph,"I 5");
+    std::string target_route = normalizeRoute(closure.route);
+
+    if (target_route.empty()) return;
+
+    auto components = analyzeRoadComponents(graph,closure.route);
 
     std::unordered_set<int> matching_vertices;
 
@@ -299,7 +336,13 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
 
             Edge* e = graph.getEdge(source,dest);
 
-            if (e != nullptr) e->travel_time = INF;
+            if (e == nullptr) continue;
+
+            if (normalizeRoute(e->road_ref) != target_route) continue;
+
+            e->travel_time = INF;
+
+
         }
     }
     else if (closure.lanes_closed.size() < closure.total_existing_lanes && closure.lanes_closed.size() >= 1)
@@ -318,11 +361,14 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
 
             Edge *e = graph.getEdge(source,dest);
 
+            if (e == nullptr) continue;
 
-            if (e != nullptr)
-            {
-                e-> travel_time = e->travel_time / open;
-            }
+            if (normalizeRoute(e->road_ref) != target_route) continue;
+
+            e->travel_time = e->travel_time / open;
+
+
+
         }
 
     }
@@ -431,8 +477,8 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
         if (active && nearby) ++active_nearby_count;
         if(!active || !nearby) continue;
 
-        int start = findNearbyVertexRoute(graph,closure.begin_lat,closure.begin_lon,MAX_SNAP_DISTANCE,closure.route);
-        int end = findNearbyVertexRoute(graph,closure.end_lat,closure.end_lon,MAX_SNAP_DISTANCE,closure.route);
+        int start = findNearbyVertexRouteDirection(graph,closure.begin_lat,closure.begin_lon,MAX_SNAP_DISTANCE,closure.route,closure.direction);
+        int end = findNearbyVertexRouteDirection(graph,closure.end_lat,closure.end_lon,MAX_SNAP_DISTANCE,closure.route,closure.direction);
 
         if (closures.size() == 1)
         {
@@ -442,7 +488,25 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
         }
         if (start == -1 || end == -1) continue;
 
-        auto pathway = DistancebasedDijkstra(graph,start,end);
+        std::unordered_set<int> matching_vertices;
+
+        auto components = analyzeRoadComponents(graph, closure.route);
+
+
+        for (const auto& component : components)
+        {
+            if (component.direction == closure.direction)
+            {
+                matching_vertices.insert(
+                    component.vertices.begin(),
+                    component.vertices.end()
+                );
+            }
+        }
+        if (matching_vertices.empty()) continue;
+
+
+        auto pathway = DistancebasedDijkstra(graph,start,end,closure.route,&matching_vertices);
 
         if (closures.size() == 1)
         {
@@ -469,22 +533,6 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
             << "Nearby closures: " << nearby_count << '\n'
             << "Active nearby closures: "<< active_nearby_count << '\n';
 
-}
-
-
-std::string normalizeRoute(const std::string& route)
-{
-    std::string normal;
-
-    for (char c : route)
-    {
-        if ( std::isdigit(static_cast<unsigned char>(c)))
-        {
-            normal += c;
-        }
-
-    }
-    return normal;
 }
 
 
@@ -528,6 +576,37 @@ int findNearbyVertexRoute(const Graph& graph,double latitude,double longitude,do
 
 }
 
+int findNearbyVertexRouteDirection(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route, const std::string& direction)
+{
+    auto components = analyzeRoadComponents(graph,route);
+    int closest_vertex = -1;
+    double closest_distance = INF;
+
+    for (const auto& component : components)
+    {
+        if (component.direction != direction) continue;
+
+        if (normalizeRoute(component.road_ref) != normalizeRoute(route)) continue;
+
+        for (int vertex_id : component.vertices)
+        {
+            auto coords = graph[vertex_id].getcoords();
+
+            double distance = haversineDistance(latitude,longitude,coords.first,coords.second);
+
+            if (distance < closest_distance)
+            {
+                closest_distance = distance;
+                closest_vertex = vertex_id;
+
+            }
+        }
+    }
+    if (closest_distance > max_distance) return -1;
+
+    return closest_vertex;
+
+}
 
 std::string determinedirection(double source_latitude,double source_longitude, double destination_latitude, double destination_longitude)
 {
@@ -747,64 +826,107 @@ std::vector<RoadComponent> analyzeRoadComponents(const Graph& graph, const std::
             std::string geo_direction = "Unknown";
             std::string official_direction = "Unknown";
 
-            int start_vertex = -1;
-            int end_vertex = -1;
-
-            int start_count =0;
-            int end_count = 0;
+            std::vector<int> start_vertices;
+            std::vector<int> end_vertices;
 
             for (int id : component)
             {
-                if (in_degree[id] == 0 && out_degree[id] == 1)
+                if (in_degree[id] == 0 && out_degree[id] > 0)
                 {
-                    start_vertex =id;
-                    ++start_count;
+                    start_vertices.push_back(id);
+
                 }
-                if (in_degree[id] == 1 && out_degree[id] == 0)
+                if (in_degree[id] > 0 && out_degree[id] == 0)
                 {
-                    end_vertex = id;
-                    ++end_count;
+                    end_vertices.push_back(id);
                 }
             }
 
-            if (start_count == 1 && end_count == 1)
+            if (!start_vertices.empty() && !end_vertices.empty())
             {
-                auto begin = graph[start_vertex].getcoords();
-                auto finish = graph[end_vertex].getcoords();
 
-                double delta_lat = finish.first - begin.first;
-                double delta_lon = finish.second - begin.second;
+                double start_lat = 0.0;
+                double start_lon = 0.0;
+
+                double end_lat = 0.0;
+                double end_lon = 0.0;
+
+                for (int id: start_vertices)
+                {
+                    auto coords = graph[id].getcoords();
+
+                    start_lat += coords.first;
+                    start_lon += coords.second;
+
+                }
+
+                for (int id : end_vertices)
+                {
+                    auto coords = graph[id].getcoords();
+
+                    end_lat += coords.first;
+                    end_lon += coords.second;
+
+
+                }
+                start_lat /= start_vertices.size();
+                start_lon /= start_vertices.size();
+
+                end_lat /= end_vertices.size();
+                end_lon /= end_vertices.size();
+
+                double delta_lat = end_lat - start_lat;
+                double delta_lon = end_lon - start_lon;
 
                 if (target == "5")
                 {
-                    if (delta_lat >1e-6)
-                    {
+                    if(delta_lat >1e-6)
                         official_direction = "North";
-                    }
                     else if (delta_lat < -1e-6)
-                    {
                         official_direction = "South";
+
+                }
+                else if (target == "91")
+                {
+                    if (delta_lon > 1e-6)
+                        official_direction = "East";
+                    else if (delta_lon < -1e-6)
+                        official_direction = "West";
+                }
+                else
+                {
+                    if (std::abs(delta_lat) >=std::abs(delta_lon))
+                    {
+                        if (delta_lat > 1e-6)
+                            official_direction = "North";
+                        else if (delta_lat < -1e-6)
+                            official_direction  = "South";
+                    }
+                    else
+                    {
+                        if (delta_lon > 1e-6)
+                            official_direction = "East";
+                        else if (delta_lon < -1e-6)
+                            official_direction = "West";
                     }
                 }
 
                 if (std::abs(delta_lat) > 1e-6 || std::abs(delta_lon) > 1e-6)
                 {
                     if (std::abs(delta_lat) >= std::abs(delta_lon))
-                    {
                         geo_direction = (delta_lat > 0) ? "North" : "South";
-                    }
                     else
-                    {
                         geo_direction = (delta_lon > 0) ? "East" : "West";
-                    }
                 }
+
             }
-            else{
-                std::cout << "Warning: road component is not a simple directed chain\n";
-            }
+           else
+           {
+                std::cerr << "Unable to classify road component: "<< road_ref << '\n';
+
+           }
 
         RoadComponent road_component;
-
         road_component.vertices = component;
         road_component.road_ref = road_ref;
         road_component.direction = official_direction;

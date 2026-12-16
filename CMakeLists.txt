@@ -23,6 +23,7 @@ add_executable(Traffic_hour
                 src/algorithm.cpp
                 src/osm_parser.cpp
                 src/traffic_modifier.cpp
+                src/graph_cache.cpp
                 )
 
 

@@ -6,6 +6,7 @@
 #include <vector>
 #include <string>
 
+#include "route_utils.h"
 #include "Graph.h"
 #include "parser.h"
 #include "algorithm.h"
@@ -72,6 +73,7 @@ int findStationVertex(const Graph& graph, const Station& station);
 void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, const HistoricalData& historical,const std::string& timestamp);
 
 
+int findNearbyVertexRouteDirection(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route, const std::string& direction);
 
 std::vector<TrafficObservation> loadTraffic(const std::string& filename);
 std::vector<Station> loadStation(const std::string& filename);
@@ -86,8 +88,6 @@ void applyClosure(Graph& graph,const std::vector<int>& closure_path, const Closu
 bool isClosureActive(const ClosureData& closure, long long departure_epoch);
 
 void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,long long departure_epoch);
-
-std::string normalizeRoute(const std::string& route);
 
 int findNearbyVertexRoute(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route);
 

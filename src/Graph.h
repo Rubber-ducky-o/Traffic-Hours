@@ -4,6 +4,9 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include <unordered_map>
+
+
 
 
 struct Edge;
@@ -52,6 +55,7 @@ struct Edge {
 class Graph{
     private:
         std::vector<Vertex> vertices;
+        std::unordered_map<std::string,int> vertex_lookup;
 
 
 

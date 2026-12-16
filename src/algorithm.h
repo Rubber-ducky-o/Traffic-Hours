@@ -5,6 +5,7 @@
 #include <vector>
 #include <utility>
 #include <algorithm>
+#include <unordered_set>
 #include <cmath>
 
 
@@ -42,9 +43,9 @@ double central_angle(double a);
 double caltraveltime(double distance, int speed_limit);
 
 
-Pathway a_star(const Graph& graph,int start, int end);
+Pathway a_star(const Graph& graph,int start, int end,int* vertices_explored = nullptr);
 
-Pathway DistancebasedDijkstra(const Graph& graph, int src, int goal);
+Pathway DistancebasedDijkstra(const Graph& graph, int src, int goal,const std::string& road_ref = "",const std::unordered_set<int>* allowed_vertices = nullptr);
 
 
 #endif

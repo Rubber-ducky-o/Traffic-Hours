@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "Graph.h"
-
+#include "algorithm.h"
+#include <unordered_set>
 
 TEST(EdgeTest,Initialize)
 {
@@ -112,5 +113,119 @@ TEST(Graphing,FreeFlowEdge)
     EXPECT_NEAR(edges[0].travel_time,12.0,0.001);
     EXPECT_EQ(edges[0].speed_limit,50);
 
+
+}
+
+TEST(DistanceDijkstraTest,RestrictRoad)
+{
+    Graph graph;
+    int a = graph.addVertex("A",0.0,0.0);
+    int b = graph.addVertex("B",0.0,0.0);
+    int c = graph.addVertex("C",0.0,0.0);
+    int d = graph.addVertex("D",0.0,0.0);
+
+    graph.addEdge(a,b,5.00,5.0,60,"Freeway","I-5");
+    graph.addEdge(b,c,5.0,5.0,60,"Freeway","I-5");
+
+    graph.addEdge(a,d,1.0,2.0,60,"Local Road","");
+    graph.addEdge(d,c,1.0,2.0,60,"Local Road","");
+
+    auto unrestricted = DistancebasedDijkstra(graph,a,c);
+
+    auto restricted = DistancebasedDijkstra(graph,a,c,"I-5");
+
+    std::vector<int> expected_unrestricted = {a,d,c};
+    std::vector<int> expected_restricted = {a,b,c};
+
+    EXPECT_EQ(unrestricted.path,expected_unrestricted);
+    EXPECT_EQ(restricted.path,expected_restricted);
+
+
+}
+
+
+TEST(DistanceDijkstraTest,RestrictVertices)
+{
+    Graph graph;
+    int a = graph.addVertex("A",0.0,0.0);
+    int b = graph.addVertex("B",0.0,0.0);
+    int c = graph.addVertex("C",0.0,0.0);
+    int d = graph.addVertex("D",0.0,0.0);
+
+    graph.addEdge(a,b,5.00,5.0,60,"Freeway","I-5");
+    graph.addEdge(b,c,5.0,5.0,60,"Freeway","I-5");
+
+    graph.addEdge(a,d,1.0,2.0,60,"Freeway","I-5");
+    graph.addEdge(d,c,1.0,2.0,60,"Freeway","I-5");
+
+    for (const auto& vertex : graph.getData())
+    {
+        for (const auto& edge : vertex.adj)
+        {
+            std::cout << vertex.id << " -> " << edge.destination
+            << " | Distance: " << edge.distance << " | Route: " << edge.road_ref
+            << '\n';
+        }
+    }
+
+    std::unordered_set<int> allowed_vertices = {a,b,c};
+    auto unrestricted = DistancebasedDijkstra(graph,a,c,"I-5");
+
+    auto restricted = DistancebasedDijkstra(graph,a,c,"I-5",&allowed_vertices);
+
+    std::vector<int> expected_unrestricted = {a,d,c};
+
+    std::vector<int> expected_restricted = {a,b,c};
+
+    EXPECT_EQ(unrestricted.path,expected_unrestricted);
+    EXPECT_EQ(restricted.path,expected_restricted);
+
+}
+
+TEST(DistanceDijkstraTest, UnreachableRestrictedRoad)
+{
+    Graph graph;
+
+    int a = graph.addVertex("A",0.0,0.0);
+    int b = graph.addVertex("B",0.0,0.0);
+    int c = graph.addVertex("C",0.0,0.0);
+
+    graph.addEdge(a,b,5.0,5.0,60,"Freeway","I-5");
+    graph.addEdge(b,c,5.0,5.0,60,"Freeway","SR-91");
+
+    auto unrestricted = DistancebasedDijkstra(graph,a,c);
+
+    auto restricted = DistancebasedDijkstra(graph,a,c,"I-5");
+
+    std::vector<int> expected_unrestricted = {a,b,c};
+    std::vector<int> expected_restricted = {-1};
+
+    EXPECT_EQ(unrestricted.path,expected_unrestricted);
+    EXPECT_EQ(restricted.path,expected_restricted);
+}
+
+TEST(DistanceDijkstraTest, InvalidRestrictedEndpoints)
+{
+
+    Graph graph;
+
+    int a = graph.addVertex("A",0.0,0.0);
+    int b = graph.addVertex("B",0.0,0.0);
+    int c = graph.addVertex("C",0.0,0.0);
+
+
+    graph.addEdge(a,b,5.0,5.0,60,"Freeway","I-5");
+    graph.addEdge(a,b,5.0,5.0,60,"Freeway","I-5");
+
+    std::unordered_set<int> allowed_vertices = {a,b};
+
+    auto invalid_goal = DistancebasedDijkstra(graph,a,c,"I-5",&allowed_vertices);
+
+    auto invalid_source = DistancebasedDijkstra(graph,c,a,"I-5",&allowed_vertices);
+
+    std::vector<int> expected = {-1};
+
+    EXPECT_EQ(invalid_goal.path,expected);
+    EXPECT_EQ(invalid_source.path,expected);
 
 }

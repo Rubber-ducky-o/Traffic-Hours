@@ -1,6 +1,7 @@
 #include <iostream>
 #include "algorithm.h"
 #include "parser.h"
+#include "route_utils.h"
 
 
 
@@ -202,8 +203,9 @@ double caltraveltime(double distance, int speed_limit)
 }
 
 
-Pathway a_star(const Graph& graph, int start, int goal)
+Pathway a_star(const Graph& graph, int start, int goal,int* vertices_explored)
 {
+    if (vertices_explored != nullptr) *vertices_explored = 0;
     int size = static_cast<int>(graph.size());
 
     if (start < 0 || start >= size || goal < 0 || goal >= size)
@@ -237,11 +239,16 @@ Pathway a_star(const Graph& graph, int start, int goal)
         double priority = current.first;
         int vertex = current.second;
 
+        double best_priority = cost_so_far[vertex] + heuristic(graph,vertex,goal);
+        if (priority > best_priority + 1e-9) continue;
+
+        if (vertices_explored != nullptr) ++(*vertices_explored);
+
         if (vertex == goal)
         {
             break;
         }
-        std::vector<Edge> neighbors = graph.getNeighbors(vertex);
+        const std::vector<Edge>& neighbors = graph.getNeighbors(vertex);
 
         for (const auto& edge : neighbors)
         {
@@ -279,7 +286,7 @@ Pathway a_star(const Graph& graph, int start, int goal)
 
 }
 
-Pathway DistancebasedDijkstra(const Graph& graph, int src, int goal)
+Pathway DistancebasedDijkstra(const Graph& graph, int src, int goal,const std::string& road_ref,const std::unordered_set<int>* allowed_vertices)
 {
     int size = static_cast<int>(graph.size());
 
@@ -288,6 +295,17 @@ Pathway DistancebasedDijkstra(const Graph& graph, int src, int goal)
         Pathway pth(-1.0);
         pth.path.push_back(-1);
         return pth;
+    }
+    std::string target_route = normalizeRoute(road_ref);
+
+    if (allowed_vertices != nullptr)
+    {
+        if (!allowed_vertices->count(src) || !allowed_vertices->count(goal))
+        {
+            Pathway pth(-1.0);
+            pth.path.push_back(-1);
+            return pth;
+        }
     }
 
 
@@ -317,15 +335,22 @@ Pathway DistancebasedDijkstra(const Graph& graph, int src, int goal)
             break;
         }
 
-
-
-
         std::vector<Edge> edges = graph.getNeighbors(u.second);
 
         for (const auto& edge : edges)
         {
             int v = edge.destination;
             double total_dist = u.first + edge.distance;
+
+            if (!road_ref.empty() && normalizeRoute(edge.road_ref) != target_route)
+            {
+                continue;
+            }
+
+            if (allowed_vertices != nullptr && ! allowed_vertices->count(v))
+            {
+                continue;
+            }
 
             if (total_dist < dist[v])
             {
