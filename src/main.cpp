@@ -438,49 +438,170 @@ for (const auto& component : components_91)
 
         std::cout << "A* travel time: "<< result.travel_time<<'\n';
         target->travel_time = original_time;
+
+        std::cout << "\nDUPLICATE CLOSURE TEST\n";
+
+        std::vector<ClosureData> duplicate_closures = {test_closure,test_closure};
+
+
+
+        applyActiveClosures(graph,duplicate_closures,test_epoch);
+
+
+        std::cout << "Original time: " << original_time << '\n';
+        std::cout << "Expected time: " << original_time *2  << '\n';
+        std::cout << "Actual time: " << target->travel_time << '\n';
+
+        target->travel_time = original_time;
+
+        std::cout << "\nOVERLAPPING CLOSURE TEST\n";
+
+        ClosureData overlapping_closure = test_closure;
+
+        overlapping_closure.lanes_closed = {2,3};
+
+        std::vector<ClosureData> overlapping_closures = {test_closure,overlapping_closure};
+
+
+        applyActiveClosures(graph,overlapping_closures,test_epoch);
+
+
+        std::cout << "Original time: " << original_time << '\n';
+        std::cout << "Expected time: " << original_time * 4 << '\n';
+        std::cout << "Actual time: " << target->travel_time << '\n';
+
+        target->travel_time = original_time;
+
+
+
+
+        std::cout << "\nCOMBINED FULL CLOSURE TEST\n";
+
+        ClosureData remaining_closure = test_closure;
+
+        remaining_closure.lanes_closed = {3,4};
+
+
+        std::vector<ClosureData> full_closures = {test_closure,remaining_closure};
+
+
+        applyActiveClosures(graph,full_closures,test_epoch);
+
+        std::cout << "Actual time: " << target->travel_time << '\n';
+
+        std::cout << "Test passed: " << std::boolalpha << std::isinf(target->travel_time) << '\n';
+
+        target->travel_time= original_time;
+
+
+        std::cout << "\nREPEATED CLOSURE UPDATE TEST\n";
+
+        applyActiveClosures(graph,{test_closure},test_epoch);
+        double first_update = target->travel_time;
+
+        applyActiveClosures(graph,{test_closure},test_epoch);
+        double second_update = target->travel_time;
+
+        std::cout << "First Update: " << first_update << '\n';
+        std::cout << "Second Update: " << second_update << '\n';
+        std::cout << "Test passed: " << (std::abs(first_update - original_time * 2.0) < 1e-9 && std::abs(first_update - second_update) < 1e-9) << '\n';
+
+
+
+        std::cout << "\nExpired Closure TEST\n";
+
+        applyActiveClosures(graph,{test_closure},test_closure.end_epoch +1);
+
+        std::cout << "Expected time: " << original_time << '\n';
+        std::cout << "Actual time: " << target->travel_time << '\n';
+        std::cout << "Test passed: " << (std::abs(target->travel_time - original_time) < 1e-9) << '\n';
+
+        std::cout << "\nPOINT CLOSURE TEST\n";
+
+        ClosureData point_closure = test_closure;
+
+        double mid_lat = (begin.first + end.first) /2.0;
+        double mid_lon = (begin.second + end.second) / 2.0;
+
+        point_closure.begin_lat = mid_lat;
+        point_closure.begin_lon = mid_lon;
+
+        point_closure.end_lat = mid_lat;
+        point_closure.end_lon = mid_lon;
+
+        applyActiveClosures(graph,{point_closure},test_epoch);
+
+        std::cout << "Expected time: " << original_time * 2.0 << '\n';
+        std::cout << "Actual time: "<<target->travel_time << '\n';
+        std::cout << "Test passed: " << (std::abs(target->travel_time - original_time * 2.0) < 1e-9) << '\n';
+
+        std::cout << "\nBOUNDARY CROSSING TEST\n";
+
+        Graph boundary_graph;
+        int a = boundary_graph.addVertex("A",33.9000,-118.0728);
+        int b = boundary_graph.addVertex("B",33.9000,-118.0250);
+        int c = boundary_graph.addVertex("C",33.9000,-117.9772);
+
+        boundary_graph.addEdge(a,b,3.0,3.0,60,"Freeway","SR-91");
+        boundary_graph.addEdge(b,c,3.0,3.0,60,"Freeway","SR-91");
+
+        ClosureData boundary_closure("SR-91",33.9000,-118.1000,33.9000,-117.9500,"East",{1,2},4,0LL,4102444800LL);
+
+        for (const auto& vertex : boundary_graph.getData())
+        {
+          auto coords = vertex.getcoords();
+
+          std::cout << "Vertex: "<<vertex.id << " | Latitude: "<<coords.first
+          << " | Longitude: "<< coords.second << '\n';
+
+          for (const auto& edge : vertex.adj)
+          {
+            std::cout << "Edge: "<<vertex.id << " -> "<< edge.destination
+            << " | Route: "<<edge.road_ref << '\n';
+          }
+
+        }
+
+
+        auto boundary_components = analyzeRoadComponents(boundary_graph,"SR-91");
+
+        std::cout << "Components found: "<<boundary_components.size() << '\n';
+
+        for (const auto& component : boundary_components)
+        {
+          std::cout << "Route: " << component.road_ref << " | Direction: " << component.direction << " | Vertices: " << component.vertices.size() << '\n';
+        }
+
+        std::cout << "Direct start snap: " << findNearbyVertexRouteDirection(boundary_graph,33.9000,-118.0728,MAX_SNAP_DISTANCE,"SR-91","East") << '\n';
+        std::cout << "Direct end snap: " << findNearbyVertexRouteDirection(boundary_graph,33.9000,-117.9772,MAX_SNAP_DISTANCE,"SR-91","East") << '\n';
+
+
+
+        applyActiveClosures(boundary_graph,{boundary_closure},test_epoch);
+
+        double ab = boundary_graph.getEdge(a,b)->travel_time;
+        double bc = boundary_graph.getEdge(b,c)->travel_time;
+        std::cout << "A -> B: "<< ab << '\n';
+        std::cout << "B -> C: "<< bc << '\n';
+
+        std::cout << "Test passed: " << (std::abs(ab - 6.0) < 1e-9 && std::abs(bc - 6.0) < 1e-9) << '\n';
+
     }
 
     std::cout << "OSM graph loaded successfully\n";
 
-    //if (test_edge != nullptr)
-    //{
-      //  double original_time = test_edge->travel_time;
+    std::cout << "\nI-605 COMPONENT TEST\n";
 
-        //ClosureData test_closure("I-5",0.0,0.0,0.0,0.0,"North",{1,2,3,4},4,0LL,0LL);
+    auto components605 = analyzeRoadComponents(graph,"I-605");
 
-//        std::vector<int> closure_path = {1395,2021};
+    std::cout << "Components found: "<< components605.size() << '\n';
 
-  //      test_closure.lanes_closed = {1,2,3,4};
+    for (const auto& component : components605)
+    {
+      std::cout << "Route: "<<component.road_ref << " | Direction: "<< component.direction
+      << " | Vertices: " << component.vertices.size() << '\n';
+    }
 
-//        applyClosure(graph,closure_path,test_closure);
-
-//        std::cout << "\nFULL CLOSURE TEST\n";
- //       std::cout << "Edge travel time: "
-   //             <<test_edge->travel_time << '\n';
-
-    //    Pathway full_result = a_star(graph,1395,2021);
-
-    //    std::cout << "A* travel time: "<< full_result.travel_time << '\n';
-
-    //    test_edge->travel_time = original_time;
-
-    //    test_closure.lanes_closed = {1,2};
-
-    //    applyClosure(graph,closure_path,test_closure);
-
-    //    std::cout << "\nPARTIAL CLOSURE TEST\n";
-    //    std::cout << "Original time: "
-    //            <<original_time << '\n';
-    //    std::cout << "Adjusted time: "<<test_edge->travel_time << '\n';
-
-    //    Pathway partial_result = a_star(graph,1395,2021);
-
-//        std::cout << "A* travel time: "<< partial_result.travel_time << '\n';
-
-//        test_edge->travel_time = original_time;
-
-
-  //  }
 
 
     double start_lat = 33.8801;

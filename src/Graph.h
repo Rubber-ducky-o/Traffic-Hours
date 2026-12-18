@@ -35,6 +35,9 @@ struct Edge {
     double travel_time;//time
     double base_travel_time;
     double distance;//miles
+    double historical_travel_time;
+
+
 
     int destination;//other vertex
     int speed_limit;

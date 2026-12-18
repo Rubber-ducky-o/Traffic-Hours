@@ -31,6 +31,7 @@ Edge::Edge(int destination, double distance,double travel_time,int speed_limit,s
        this->travel_time = travel_time;
     }
     base_travel_time = this->travel_time;
+    historical_travel_time = this->travel_time;
 }
 
 

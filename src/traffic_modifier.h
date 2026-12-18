@@ -62,6 +62,16 @@ struct RoadComponent
     std::string geographic_direction = "Unknown";
 
 };
+
+struct EdgeClosureInfo
+{
+    int total_lanes = 0;
+    std::unordered_set<int> closed_lanes;
+    double original_travel_time = 0.0;
+
+};
+
+
 MatchRoadSegment findStationRoadSegment(const Graph& graph, const Station& station, const std::vector<RoadComponent>& components);
 using HistoricalData = std::unordered_map<int, std::vector<SpeedBucket>>;
 
@@ -83,7 +93,7 @@ std::vector<Station> loadStation(const std::string& filename);
 
 const double MAX_SNAP_DISTANCE = 0.1;
 
-void applyClosure(Graph& graph,const std::vector<int>& closure_path, const ClosureData& closure);
+void applyClosure(Graph& graph,const std::vector<int>& closure_path, const ClosureData& closure,std::unordered_map<Edge*, EdgeClosureInfo>& affected_edges);
 
 bool isClosureActive(const ClosureData& closure, long long departure_epoch);
 

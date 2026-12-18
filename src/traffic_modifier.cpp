@@ -65,6 +65,16 @@ void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, 
 {
     std::unordered_map<int,std::vector<const Station*>> stations_by_freeway;
 
+    for (int i =0; i < graph.size(); ++i)
+    {
+        for(auto& edge : graph[i].adj)
+        {
+            edge.historical_travel_time = edge.base_travel_time;
+            edge.travel_time = edge.base_travel_time;
+        }
+    }
+
+
     for (const auto& station: stations)
     {
         if (station.freeway > 0)
@@ -154,8 +164,8 @@ void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, 
 
                 if (actual_edge == nullptr) continue;
 
-                actual_edge->travel_time = (actual_edge->distance / nearest_speed) * 60.0;
-
+                actual_edge->historical_travel_time = (actual_edge->distance / nearest_speed) * 60.0;
+                actual_edge->travel_time = actual_edge->historical_travel_time;
                 ++updated_edge;
 
             }
@@ -304,7 +314,7 @@ std::vector<Station> loadStation(const std::string& filename)
 
 
 
-void applyClosure(Graph& graph, const std::vector<int>& closure_path, const ClosureData& closure)
+void applyClosure(Graph& graph, const std::vector<int>& closure_path, const ClosureData& closure,std::unordered_map<Edge*,EdgeClosureInfo>& affected_edges)
 {
     if (closure.total_existing_lanes <= 0) return;
 
@@ -324,54 +334,43 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
         }
     }
 
-
-    if (closure.lanes_closed.size() == closure.total_existing_lanes)
+    for (size_t i = 0; i +1 < closure_path.size(); ++i)
     {
-        for (size_t i =0; i+ 1 < closure_path.size(); ++i)
+        int source = closure_path[i];
+        int dest = closure_path[i + 1];
+
+        if (!matching_vertices.count(source) || !matching_vertices.count(dest)) continue;
+
+        Edge* e = graph.getEdge(source,dest);
+
+        if (e == nullptr) continue;
+
+        if (normalizeRoute(e->road_ref) != target_route) continue;
+
+        auto& info = affected_edges[e];
+
+        if (info.total_lanes == 0)
         {
-            int source = closure_path[i];
-            int dest = closure_path[i+1];
-
-            if (!matching_vertices.count(source) || !matching_vertices.count(dest)) continue;
-
-            Edge* e = graph.getEdge(source,dest);
-
-            if (e == nullptr) continue;
-
-            if (normalizeRoute(e->road_ref) != target_route) continue;
-
-            e->travel_time = INF;
-
-
+            info.total_lanes = closure.total_existing_lanes;
+            info.original_travel_time = e->historical_travel_time;
         }
-    }
-    else if (closure.lanes_closed.size() < closure.total_existing_lanes && closure.lanes_closed.size() >= 1)
-    {
-        int closed_lanes = static_cast<int>(closure.lanes_closed.size());
-        int open_lanes = closure.total_existing_lanes - closed_lanes;
-        double open = static_cast<double>(open_lanes) / closure.total_existing_lanes;
 
-
-        for (size_t i =0; i + 1 < closure_path.size(); ++i )
+        if (info.total_lanes != closure.total_existing_lanes)
         {
-            int source = closure_path[i];
-            int dest = closure_path[i+1];
+            std::cerr << "Conflicted lane counts\n";
+            continue;
+        }
 
-            if (!matching_vertices.count(source) || !matching_vertices.count(dest)) continue;
-
-            Edge *e = graph.getEdge(source,dest);
-
-            if (e == nullptr) continue;
-
-            if (normalizeRoute(e->road_ref) != target_route) continue;
-
-            e->travel_time = e->travel_time / open;
-
-
-
+        for (int lane : closure.lanes_closed)
+        {
+            if (lane >= 1 && lane <= info.total_lanes)
+            {
+                info.closed_lanes.insert(lane);
+            }
         }
 
     }
+
 
 }
 
@@ -382,12 +381,132 @@ bool isClosureActive(const ClosureData& closure, long long departure_epoch)
 }
 
 
+MatchRoadSegment findClosureRoadSegment(const Graph& graph, const ClosureData& closure)
+{
+    MatchRoadSegment best;
+
+    auto componenets = analyzeRoadComponents(graph,closure.route);
+
+    double latitude = (closure.begin_lat + closure.end_lat) /2.0;
+    double longitude = (closure.begin_lon + closure.end_lon) /2.0;
+
+    for (const auto& component : componenets)
+    {
+        if (component.direction != closure.direction)
+        {
+            continue;
+        }
+
+        std::unordered_set<int> vertices(component.vertices.begin(),component.vertices.end());
+
+        for (int source : component.vertices)
+        {
+            auto src = graph[source].getcoords();
+
+            for (const auto& edge : graph.getNeighbors(source))
+            {
+                if (!vertices.count(edge.destination)) continue;
+
+                if (normalizeRoute(edge.road_ref) != normalizeRoute(closure.route)) continue;
+
+                auto dest = graph[edge.destination].getcoords();
+
+                double distance = distancetoSegment(latitude,longitude,src.first,src.second,dest.first,dest.second);
+
+
+                if (distance < best.distance_from_station)
+                {
+                    best.source = source;
+                    best.destination = edge.destination;
+                    best.distance_from_station = distance;
+                }
+
+            }
+        }
+
+    }
+    if (best.distance_from_station > MAX_SNAP_DISTANCE) return MatchRoadSegment{};
+
+    return best;
+
+
+}
+
+bool clipClosureBound(ClosureData& closure, double min_lat,double max_lat,double min_lon, double max_lon)
+{
+    double lat = closure.begin_lat;
+    double lon = closure.begin_lon;
+
+    double d_lat = closure.end_lat - lat;
+    double d_lon = closure.end_lon - lon;
+
+    double t_start = 0.0;
+    double t_end = 1.0;
+
+    auto clipAxis = [&](double origin, double delta, double minimum,double maximum)
+    {
+        if (std::abs(delta) < 1e-12) return origin >= minimum && origin <= maximum;
+
+        double t1 = (minimum - origin) / delta;
+        double t2 = (maximum - origin) / delta;
+
+        if (t1> t2) std::swap(t1,t2);
+
+        t_start = std::max(t_start,t1);
+        t_end = std::min(t_end,t2);
+
+        return t_start <= t_end;
+    };
+
+    if (!clipAxis(lat,d_lat,min_lat,max_lat)) return false;
+
+    if (!clipAxis(lon,d_lon,min_lon,max_lon)) return false;
+
+
+    closure.begin_lat = lat + t_start * d_lat;
+    closure.begin_lon = lon + t_start * d_lon;
+
+    closure.end_lat = lat + t_end * d_lat;
+    closure.end_lon = lon + t_end * d_lon;
+
+    return true;
+}
+
 void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,long long departure_epoch)
 {
     int active_count = 0;
     int nearby_count = 0;
     int active_nearby_count =0;
+    std::unordered_map<Edge*, EdgeClosureInfo> affected_edges;
 
+    for (int i =0; i < graph.size(); ++i)
+    {
+        for (auto& edge : graph[i].adj)
+        {
+            edge.travel_time = edge.historical_travel_time;
+        }
+    }
+
+
+    if (graph.size() == 0) return;
+
+    double MIN_LAT = std::numeric_limits<double>::infinity();
+    double MAX_LAT = -std::numeric_limits<double>::infinity();
+
+    double MIN_LON = std::numeric_limits<double>::infinity();
+    double MAX_LON = -std::numeric_limits<double>::infinity();
+
+    for (const auto& vertex : graph.getData())
+    {
+        auto coords = vertex.getcoords();
+
+        MIN_LAT = std::min(MIN_LAT,coords.first);
+        MAX_LAT = std::max(MAX_LAT,coords.first);
+
+        MIN_LON = std::min(MIN_LON,coords.second);
+        MAX_LON = std::max(MAX_LON,coords.second);
+
+    }
 
     for(const auto& closure : closures)
     {
@@ -397,10 +516,6 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
 
         //DEBUG //
 
-        constexpr double MIN_LAT = 33.7934;
-        constexpr double MAX_LAT = 33.9764;
-        constexpr double MIN_LON = -118.0728;
-        constexpr double MAX_LON = -117.9772;
 
         constexpr double MARGIN = 0.002;
 
@@ -437,13 +552,9 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
 
 
 
+        bool nearby = overlaps_area;
 
-        if (!insideArea(closure.begin_lat,closure.begin_lon) && !insideArea(closure.end_lat,closure.end_lon))
-        {
-            continue;
-        }
-
-        bool nearby = insideArea(closure.begin_lat,closure.begin_lon) || insideArea(closure.end_lat,closure.end_lon);
+        if (!nearby) continue;
 
         if (is_i5 && overlaps_area)
         {
@@ -477,8 +588,13 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
         if (active && nearby) ++active_nearby_count;
         if(!active || !nearby) continue;
 
-        int start = findNearbyVertexRouteDirection(graph,closure.begin_lat,closure.begin_lon,MAX_SNAP_DISTANCE,closure.route,closure.direction);
-        int end = findNearbyVertexRouteDirection(graph,closure.end_lat,closure.end_lon,MAX_SNAP_DISTANCE,closure.route,closure.direction);
+        ClosureData clipped = closure;
+        if (!clipClosureBound(clipped,MIN_LAT,MAX_LAT,MIN_LON,MAX_LON)) continue;
+
+        std::cout << "CLIPPED COORDINATES" << " | Begin: " << clipped.begin_lat << ", "<< clipped.begin_lon << " | End: " << clipped.end_lat << ", " << clipped.end_lon << '\n';
+
+        int start = findNearbyVertexRouteDirection(graph,clipped.begin_lat,clipped.begin_lon,MAX_SNAP_DISTANCE,clipped.route,clipped.direction);
+        int end = findNearbyVertexRouteDirection(graph,clipped.end_lat,clipped.end_lon,MAX_SNAP_DISTANCE,clipped.route,clipped.direction);
 
         if (closures.size() == 1)
         {
@@ -488,6 +604,20 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
         }
         if (start == -1 || end == -1) continue;
 
+        if (start == end)
+        {
+            auto segment = findClosureRoadSegment(graph,clipped);
+
+            if (segment.source == -1 || segment.destination == -1) continue;
+
+            std::vector<int> closure_path = {segment.source,segment.destination};
+
+            applyClosure(graph,closure_path,closure,affected_edges);
+
+            continue;
+
+
+        }
         std::unordered_set<int> matching_vertices;
 
         auto components = analyzeRoadComponents(graph, closure.route);
@@ -521,17 +651,47 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
 
         if (pathway.path.empty() || pathway.path[0] == -1) continue;
 
-        applyClosure(graph,pathway.path,closure);
-
-
-
-
+        applyClosure(graph,pathway.path,closure,affected_edges);
 
     }
+
+    int partially_closed_edges = 0;
+    int fully_closed_edges = 0;
+
+    for (const auto& [edge,info] : affected_edges)
+    {
+        int closed_count = static_cast<int>(info.closed_lanes.size());
+
+        if (closed_count == 0) continue;
+
+        int open_lanes = info.total_lanes - closed_count;
+
+        if (open_lanes <= 0)
+        {
+            edge->travel_time = INF;
+            ++fully_closed_edges;
+        }
+        else
+        {
+            double open_fraction = static_cast<double>(open_lanes) / info.total_lanes;
+
+            edge->travel_time = info.original_travel_time / open_fraction;
+
+            ++partially_closed_edges;
+        }
+
+    }
+
+
+
     std::cout <<"\nClosure SUMMARY\n"
             << "Active closures: " << active_count << '\n'
             << "Nearby closures: " << nearby_count << '\n'
             << "Active nearby closures: "<< active_nearby_count << '\n';
+
+    std::cout << "Partially closed edges: "<< partially_closed_edges << '\n';
+    std::cout << "Fully closed edges: "<< fully_closed_edges << '\n';
+    std::cout << "Total closed edges: "<< partially_closed_edges + fully_closed_edges << '\n';
 
 }
 
