@@ -42,7 +42,7 @@ int findNearbyVertex(const Graph& graph, double latitude, double longitude, doub
 }
 
 
-std::vector<int> reconstruct_pathway(std::vector<int> came_from,int start,int goal){
+std::vector<int> reconstruct_pathway(const std::vector<int>& came_from,int start,int goal){
     int val = goal;
 
     std::vector<int>con_path;
@@ -109,7 +109,7 @@ Pathway dijkstra(const Graph& graph, int src, int goal)
 
 
 
-        std::vector<Edge> edges = graph.getNeighbors(u.second);
+        const std::vector<Edge>& edges = graph.getNeighbors(u.second);
 
         for (const auto& edge : edges)
         {
@@ -215,9 +215,12 @@ Pathway a_star(const Graph& graph, int start, int goal,int* vertices_explored)
         return pth;
     }
 
-    std::priority_queue<std::pair<double,int>,
-    std::vector<std::pair<double,int>>,
-    std::greater<std::pair<double,int>>> frontier;
+    using QueueEntry = std::tuple<double,int,double>;
+
+
+    std::priority_queue<QueueEntry,
+    std::vector<QueueEntry>,
+    std::greater<QueueEntry>> frontier;
 
     std::vector<double> cost_so_far(size,INF);
     std::vector<int> came_from(size,-1);
@@ -228,19 +231,15 @@ Pathway a_star(const Graph& graph, int start, int goal,int* vertices_explored)
     double priority = cost_so_far[start] + heuristic(graph,start,goal);
 
 
-    frontier.push({priority,start});
+    frontier.push({priority,start,0.0});
 
 
     while (!frontier.empty())
     {
-        auto current = frontier.top();
+        auto [priority,vertex,queued_cost] = frontier.top();
         frontier.pop();
 
-        double priority = current.first;
-        int vertex = current.second;
-
-        double best_priority = cost_so_far[vertex] + heuristic(graph,vertex,goal);
-        if (priority > best_priority + 1e-9) continue;
+        if (queued_cost > cost_so_far[vertex]) continue;
 
         if (vertices_explored != nullptr) ++(*vertices_explored);
 
@@ -264,7 +263,7 @@ Pathway a_star(const Graph& graph, int start, int goal,int* vertices_explored)
 
                 double priority = new_cost + heuristic(graph,next,goal);
 
-                frontier.push({priority,next});
+                frontier.push({priority,next,new_cost});
             }
 
         }

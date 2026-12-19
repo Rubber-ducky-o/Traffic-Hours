@@ -71,6 +71,21 @@ struct EdgeClosureInfo
 
 };
 
+struct StationCandidate
+{
+    int station_id;
+    double distance;
+};
+
+struct EdgeStationMapping
+{
+    int source;
+    int destination;
+
+    std::vector<StationCandidate> candidates;
+};
+
+std::vector<EdgeStationMapping> buildStationMappings(const Graph& graph, const std::vector<Station>& stations);
 
 MatchRoadSegment findStationRoadSegment(const Graph& graph, const Station& station, const std::vector<RoadComponent>& components);
 using HistoricalData = std::unordered_map<int, std::vector<SpeedBucket>>;
@@ -82,7 +97,7 @@ double getHistoricalSpeed(const HistoricalData& data, int station_id, const std:
 int findStationVertex(const Graph& graph, const Station& station);
 void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, const HistoricalData& historical,const std::string& timestamp);
 
-
+void applyHistoricalTrafficCached(Graph& graph,const std::vector<EdgeStationMapping>& mappings,const HistoricalData& historical,const std::string& timestamp);
 int findNearbyVertexRouteDirection(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route, const std::string& direction);
 
 std::vector<TrafficObservation> loadTraffic(const std::string& filename);
@@ -93,7 +108,7 @@ std::vector<Station> loadStation(const std::string& filename);
 
 const double MAX_SNAP_DISTANCE = 0.1;
 
-void applyClosure(Graph& graph,const std::vector<int>& closure_path, const ClosureData& closure,std::unordered_map<Edge*, EdgeClosureInfo>& affected_edges);
+void applyClosure(Graph& graph, const std::vector<int>& closure_path, const ClosureData& closure,std::unordered_map<Edge*,EdgeClosureInfo>& affected_edges,const std::vector<RoadComponent>& components);
 
 bool isClosureActive(const ClosureData& closure, long long departure_epoch);
 

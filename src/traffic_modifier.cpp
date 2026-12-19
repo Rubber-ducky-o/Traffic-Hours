@@ -5,7 +5,9 @@
 #include <fstream>
 #include <sstream>
 #include <limits>
-
+#include <algorithm>
+#include <cmath>
+#include <utility>
 
 int getTimeBucket(const std::string& timestamp)
 {
@@ -60,6 +62,117 @@ double getHistoricalSpeed(const HistoricalData& data, int station_id, const std:
 
     return speed_bucket.total_speed / speed_bucket.count;
 }
+
+
+std::vector<EdgeStationMapping> buildStationMappings(const Graph& graph, const std::vector<Station>& stations)
+{
+    std::vector<EdgeStationMapping> mappings;
+
+    std::unordered_map<int, std::vector<const Station*>> stations_near_freeway;
+
+    constexpr double MAX_COVERAGE_MILES = 0.5;
+
+    for (const auto& station : stations)
+    {
+        if (station.freeway > 0)
+        {
+            stations_near_freeway[station.freeway].push_back(&station);
+        }
+    }
+
+    for (const auto& [freeway,freeway_stations] : stations_near_freeway)
+    {
+        auto components = analyzeRoadComponents(graph,std::to_string(freeway));
+
+        for (const auto& component : components)
+        {
+            if (component.direction == "Unknown") continue;
+
+            std::unordered_set<int> vertices (component.vertices.begin(),component.vertices.end());
+
+            for (int source : component.vertices)
+            {
+                auto src = graph[source].getcoords();
+
+                for (const auto& edge : graph.getNeighbors(source))
+                {
+                    if (!vertices.count(edge.destination)) continue;
+
+                    if (normalizeRoute(edge.road_ref) != normalizeRoute(component.road_ref)) continue;
+
+                    auto dest = graph[edge.destination].getcoords();
+
+                    EdgeStationMapping mapping{source,edge.destination,{}};
+
+                    for (const Station* station : freeway_stations)
+                    {
+                        std::string direction = station->direction;
+
+                        if (direction == "N") direction = "North";
+                        if (direction == "S") direction = "South";
+                        if (direction == "E") direction = "East";
+                        if (direction == "W") direction = "West";
+
+                        if (direction != component.direction) continue;
+
+                        double distance = distancetoSegment(station->latitude,station->longitude,src.first,src.second,dest.first,dest.second);
+
+                        if (distance <= MAX_COVERAGE_MILES)
+                        {
+                            mapping.candidates.push_back({station->id,distance});
+                        }
+
+                    }
+                    if (mapping.candidates.empty()) continue;
+
+                    std::stable_sort(mapping.candidates.begin(),mapping.candidates.end(),[](const StationCandidate& a,const StationCandidate& b){return a.distance < b.distance;});
+
+                    mappings.push_back(std::move(mapping));
+
+                }
+            }
+        }
+    }
+    return mappings;
+}
+void applyHistoricalTrafficCached(Graph& graph,const std::vector<EdgeStationMapping>& mappings,const HistoricalData& historical,const std::string& timestamp)
+{
+    int updated_edge =0;
+
+    for (int i =0; i <graph.size(); ++i)
+    {
+        for (auto& edge : graph[i].adj)
+        {
+            edge.historical_travel_time = edge.base_travel_time;
+            edge.travel_time = edge.base_travel_time;
+        }
+    }
+
+    for (const auto& mapping : mappings)
+    {
+        Edge* edge = graph.getEdge(mapping.source,mapping.destination);
+
+        if (edge == nullptr) continue;
+
+        for (const auto& candidate : mapping.candidates)
+        {
+            double speed = getHistoricalSpeed(historical,candidate.station_id,timestamp);
+
+            if (speed <= 0 || !std::isfinite(speed)) continue;
+
+            edge->historical_travel_time = (edge->distance / speed) * 60.0;
+
+            edge->travel_time = edge->historical_travel_time;
+
+            ++updated_edge;
+
+            break;
+        }
+    }
+    std::cout << "Cached historical edges updated: "<< updated_edge << '\n';
+
+}
+
 
 void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, const HistoricalData& historical,const std::string& timestamp)
 {
@@ -174,6 +287,8 @@ void applyHistoricalTraffic(Graph& graph, const std::vector<Station>& stations, 
     std::cout << "Unique historical edges updated: " << updated_edge <<'\n';
 }
 
+
+
 int findStationVertex(const Graph& graph, const Station& station)
 {
     return findNearbyVertexRoute(
@@ -184,6 +299,8 @@ int findStationVertex(const Graph& graph, const Station& station)
         std::to_string(station.freeway)
     );
 }
+
+
 
 std::vector<TrafficObservation> loadTraffic(const std::string& filename)
 {
@@ -251,6 +368,7 @@ std::vector<TrafficObservation> loadTraffic(const std::string& filename)
 }
 
 
+
 std::vector<Station> loadStation(const std::string& filename)
 {
     std::vector<Station> stations;
@@ -314,15 +432,13 @@ std::vector<Station> loadStation(const std::string& filename)
 
 
 
-void applyClosure(Graph& graph, const std::vector<int>& closure_path, const ClosureData& closure,std::unordered_map<Edge*,EdgeClosureInfo>& affected_edges)
+void applyClosure(Graph& graph, const std::vector<int>& closure_path, const ClosureData& closure,std::unordered_map<Edge*,EdgeClosureInfo>& affected_edges,const std::vector<RoadComponent>& components)
 {
     if (closure.total_existing_lanes <= 0) return;
 
     std::string target_route = normalizeRoute(closure.route);
 
     if (target_route.empty()) return;
-
-    auto components = analyzeRoadComponents(graph,closure.route);
 
     std::unordered_set<int> matching_vertices;
 
@@ -375,22 +491,23 @@ void applyClosure(Graph& graph, const std::vector<int>& closure_path, const Clos
 }
 
 
+
 bool isClosureActive(const ClosureData& closure, long long departure_epoch)
 {
     return (closure.start_epoch <= departure_epoch && closure.end_epoch >= departure_epoch);
 }
 
 
-MatchRoadSegment findClosureRoadSegment(const Graph& graph, const ClosureData& closure)
+
+MatchRoadSegment findClosureRoadSegment(const Graph& graph, const ClosureData& closure,const std::vector<RoadComponent>& components)
 {
     MatchRoadSegment best;
 
-    auto componenets = analyzeRoadComponents(graph,closure.route);
 
     double latitude = (closure.begin_lat + closure.end_lat) /2.0;
     double longitude = (closure.begin_lon + closure.end_lon) /2.0;
 
-    for (const auto& component : componenets)
+    for (const auto& component : components)
     {
         if (component.direction != closure.direction)
         {
@@ -432,6 +549,8 @@ MatchRoadSegment findClosureRoadSegment(const Graph& graph, const ClosureData& c
 
 }
 
+
+
 bool clipClosureBound(ClosureData& closure, double min_lat,double max_lat,double min_lon, double max_lon)
 {
     double lat = closure.begin_lat;
@@ -472,18 +591,64 @@ bool clipClosureBound(ClosureData& closure, double min_lat,double max_lat,double
     return true;
 }
 
+static int findNearbyVertexInComponents(const Graph& graph, double lat,double lon, double max,const std::string& route,const std::string dir, const std::vector<RoadComponent>& components)
+{
+    int closest_vertex = -1;
+    double closest_distance= INF;
+
+    for (const auto& component : components)
+    {
+        if (component.direction != dir) continue;
+
+        if (normalizeRoute(component.road_ref) != normalizeRoute(route))continue;
+
+        for (int vertex_id : component.vertices)
+        {
+            auto coords = graph[vertex_id].getcoords();
+            double distance = haversineDistance(lat,lon,coords.first,coords.second);
+
+            if (distance < closest_distance)
+            {
+                closest_distance = distance;
+                closest_vertex = vertex_id;
+            }
+        }
+
+    }
+
+    if (closest_distance > max) return -1;
+
+    return closest_vertex;
+
+}
+
 void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,long long departure_epoch)
 {
+
+    int cache_hits =0;
+    int cache_misses = 0;
+
+    std::unordered_set<std::string> available_routes;
+    int unsupported_route = 0;
     int active_count = 0;
     int nearby_count = 0;
     int active_nearby_count =0;
     std::unordered_map<Edge*, EdgeClosureInfo> affected_edges;
+    std::unordered_map<std::string,std::vector<RoadComponent>> component_cache;
 
     for (int i =0; i < graph.size(); ++i)
     {
         for (auto& edge : graph[i].adj)
         {
             edge.travel_time = edge.historical_travel_time;
+
+            std::string route = normalizeRoute(edge.road_ref);
+
+            if (!route.empty())
+            {
+                available_routes.insert(route);
+            }
+
         }
     }
 
@@ -588,13 +753,34 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
         if (active && nearby) ++active_nearby_count;
         if(!active || !nearby) continue;
 
+        if (!available_routes.count(normalizeRoute(closure.route)))
+        {
+            ++unsupported_route;
+            continue;
+        }
+
         ClosureData clipped = closure;
         if (!clipClosureBound(clipped,MIN_LAT,MAX_LAT,MIN_LON,MAX_LON)) continue;
 
+        std::string route_key = normalizeRoute(closure.route);
+        auto it = component_cache.find(route_key);
+
+        if (it == component_cache.end())
+        {
+            ++cache_misses;
+            component_cache[route_key] = analyzeRoadComponents(graph,closure.route);
+        }
+        else
+        {
+            ++cache_hits;
+        }
+        const auto& components = component_cache.at(route_key);
+
+
         std::cout << "CLIPPED COORDINATES" << " | Begin: " << clipped.begin_lat << ", "<< clipped.begin_lon << " | End: " << clipped.end_lat << ", " << clipped.end_lon << '\n';
 
-        int start = findNearbyVertexRouteDirection(graph,clipped.begin_lat,clipped.begin_lon,MAX_SNAP_DISTANCE,clipped.route,clipped.direction);
-        int end = findNearbyVertexRouteDirection(graph,clipped.end_lat,clipped.end_lon,MAX_SNAP_DISTANCE,clipped.route,clipped.direction);
+        int start = findNearbyVertexInComponents(graph,clipped.begin_lat,clipped.begin_lon,MAX_SNAP_DISTANCE,clipped.route,clipped.direction,components);
+        int end = findNearbyVertexInComponents(graph,clipped.end_lat,clipped.end_lon,MAX_SNAP_DISTANCE,clipped.route,clipped.direction,components);
 
         if (closures.size() == 1)
         {
@@ -606,21 +792,19 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
 
         if (start == end)
         {
-            auto segment = findClosureRoadSegment(graph,clipped);
+            auto segment = findClosureRoadSegment(graph,clipped,components);
 
             if (segment.source == -1 || segment.destination == -1) continue;
 
             std::vector<int> closure_path = {segment.source,segment.destination};
 
-            applyClosure(graph,closure_path,closure,affected_edges);
+            applyClosure(graph,closure_path,closure,affected_edges,components);
 
             continue;
 
 
         }
         std::unordered_set<int> matching_vertices;
-
-        auto components = analyzeRoadComponents(graph, closure.route);
 
 
         for (const auto& component : components)
@@ -651,7 +835,7 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
 
         if (pathway.path.empty() || pathway.path[0] == -1) continue;
 
-        applyClosure(graph,pathway.path,closure,affected_edges);
+        applyClosure(graph,pathway.path,closure,affected_edges,components);
 
     }
 
@@ -692,8 +876,12 @@ void applyActiveClosures(Graph& graph,const std::vector<ClosureData>& closures,l
     std::cout << "Partially closed edges: "<< partially_closed_edges << '\n';
     std::cout << "Fully closed edges: "<< fully_closed_edges << '\n';
     std::cout << "Total closed edges: "<< partially_closed_edges + fully_closed_edges << '\n';
-
+    std::cout << "Unsupported route records skipped: "<< unsupported_route << '\n';
+    std::cout << "Component cache hits: " << cache_hits << '\n';
+    std::cout << "Component cache misses: " << cache_misses << '\n';
 }
+
+
 
 
 int findNearbyVertexRoute(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route)
@@ -736,37 +924,16 @@ int findNearbyVertexRoute(const Graph& graph,double latitude,double longitude,do
 
 }
 
+
+
 int findNearbyVertexRouteDirection(const Graph& graph,double latitude,double longitude,double max_distance, const std::string& route, const std::string& direction)
 {
     auto components = analyzeRoadComponents(graph,route);
-    int closest_vertex = -1;
-    double closest_distance = INF;
 
-    for (const auto& component : components)
-    {
-        if (component.direction != direction) continue;
-
-        if (normalizeRoute(component.road_ref) != normalizeRoute(route)) continue;
-
-        for (int vertex_id : component.vertices)
-        {
-            auto coords = graph[vertex_id].getcoords();
-
-            double distance = haversineDistance(latitude,longitude,coords.first,coords.second);
-
-            if (distance < closest_distance)
-            {
-                closest_distance = distance;
-                closest_vertex = vertex_id;
-
-            }
-        }
-    }
-    if (closest_distance > max_distance) return -1;
-
-    return closest_vertex;
-
+    return findNearbyVertexInComponents(graph,latitude,longitude,max_distance,route,direction,components);
 }
+
+
 
 std::string determinedirection(double source_latitude,double source_longitude, double destination_latitude, double destination_longitude)
 {
@@ -796,6 +963,8 @@ std::string determinedirection(double source_latitude,double source_longitude, d
     return "Unknown";
 
 }
+
+
 
 double distancetoSegment(double station_lat,double station_lon, double src_lat,double src_lon,double dest_lat,double dest_lon)
 {
@@ -837,6 +1006,8 @@ double distancetoSegment(double station_lat,double station_lon, double src_lat,d
 
 }
 
+
+
 MatchRoadSegment findClosestSegment(const Graph& graph, const Station& station)
 {
     MatchRoadSegment best;
@@ -877,6 +1048,8 @@ MatchRoadSegment findClosestSegment(const Graph& graph, const Station& station)
     return best;
 }
 
+
+
 std::string getRoadTravelDirection(const Graph& graph, int source, int destination,const std::string& road_ref)
 {
     const auto& vertices = graph.getData();
@@ -913,6 +1086,8 @@ std::string getRoadTravelDirection(const Graph& graph, int source, int destinati
     return determinedirection(start.first,start.second,end.first,end.second);
 
 }
+
+
 
 std::vector<RoadComponent> analyzeRoadComponents(const Graph& graph, const std::string& road_ref)
 {
@@ -1099,6 +1274,8 @@ std::vector<RoadComponent> analyzeRoadComponents(const Graph& graph, const std::
     return components;
 }
 
+
+
 MatchRoadSegment findStationRoadSegment(const Graph& graph, const Station& station, const std::vector<RoadComponent>& components)
 {
     MatchRoadSegment best;
@@ -1147,3 +1324,5 @@ MatchRoadSegment findStationRoadSegment(const Graph& graph, const Station& stati
 
     return best;
 }
+
+

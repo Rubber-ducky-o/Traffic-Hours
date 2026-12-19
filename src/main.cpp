@@ -126,7 +126,9 @@ int main(){
     std::string timestamp = "10/02/2026 00:00:00";
     auto traffic_start = std::chrono::steady_clock::now();
 
-    applyHistoricalTraffic(graph,stations,historical,timestamp);
+    auto mappings = buildStationMappings(graph,stations);
+
+    applyHistoricalTrafficCached(graph,mappings,historical,timestamp);
 
     auto traffic_end = std::chrono::steady_clock::now();
 
@@ -585,6 +587,15 @@ for (const auto& component : components_91)
         std::cout << "B -> C: "<< bc << '\n';
 
         std::cout << "Test passed: " << (std::abs(ab - 6.0) < 1e-9 && std::abs(bc - 6.0) < 1e-9) << '\n';
+
+
+        std::cout << "\nUNSUPPORTED ROUTE TEST\n";
+        ClosureData unsupported_closure = boundary_closure;
+        unsupported_closure.route = "I-605";
+
+        applyActiveClosures(boundary_graph,{unsupported_closure},test_epoch);
+
+        std::cout << "Test passed: "<< (std::abs(boundary_graph.getEdge(a,b)->travel_time - 3.0) < 1e-9 && std::abs(boundary_graph.getEdge(b,c)->travel_time - 3.0) < 1e-9) << '\n';
 
     }
 

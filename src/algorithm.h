@@ -5,6 +5,7 @@
 #include <vector>
 #include <utility>
 #include <algorithm>
+#include <tuple>
 #include <unordered_set>
 #include <cmath>
 
@@ -24,7 +25,7 @@ int findNearestVertex(const Graph& graph, double latitude, double longitude);
 int findNearbyVertex(const Graph& graph, double latitude, double longitude, double max_distance);
 
 
-std::vector<int> reconstruct_pathway(std::vector<int> came_from,int start,int end);
+std::vector<int> reconstruct_pathway(const std::vector<int>& came_from,int start,int goal);
 
 Pathway dijkstra(const Graph& graph, int src,int end);
 
