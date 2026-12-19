@@ -15,8 +15,6 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 add_executable(Traffic_hour
-                src/parser.h
-                src/Graph.h
                 src/main.cpp
                 src/parser.cpp
                 src/Graph.cpp
@@ -24,6 +22,9 @@ add_executable(Traffic_hour
                 src/osm_parser.cpp
                 src/traffic_modifier.cpp
                 src/graph_cache.cpp
+                src/benchmark.cpp
+                src/historical_traffic.cpp
+                src/road_matching.cpp
                 )
 
 
@@ -59,13 +60,16 @@ add_executable(
     tests/test_Graph.cpp
     tests/test_algorithms.cpp
     tests/test_parser.cpp
+    tests/test_traffic_modifier.cpp
 
     src/algorithm.cpp
     src/Graph.cpp
     src/parser.cpp
+    src/traffic_modifier.cpp
+    src/road_matching.cpp
 )
 
-target_include_directories(testing PRIVATE src)
+target_include_directories(testing PRIVATE ${CMAKE_SOURCE_DIR}/include)
 
 target_link_libraries(
     testing
