@@ -13,6 +13,8 @@ Makefile
 CTestTestfile.cmake
 sample_osm/socal-260924.osm.pbf
 
+
+
 *.exe
 *.dll
 *.o
@@ -31,3 +33,13 @@ Desktop.ini
 .env
 .env.*
 build-release/
+
+.venv/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+ml/artifacts/
+ml/results/
