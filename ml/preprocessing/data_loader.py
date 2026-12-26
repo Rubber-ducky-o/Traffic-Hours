@@ -132,4 +132,3 @@ if __name__ == "__main__":
     print(station_types.to_string(index=False))
 
     print("-" * 30)
-
