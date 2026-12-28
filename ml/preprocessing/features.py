@@ -76,8 +76,25 @@ def add_speed_targets(traffic: pd.DataFrame, horizons: list[int]) -> pd.DataFram
 
     return copy
 
+def extract_features_target(traffic: pd.DataFrame,feature_columns: list[str],target: str) ->tuple[np.ndarray,np.ndarray]:
+    if target not in traffic.columns:
+        raise dl.DataError(f"Error: {target} column does not exist in DataFrame")
 
+    traffic_cols = set(traffic.columns)
+    feature_set = set(feature_columns)
+    missing = feature_set.difference(traffic_cols)
 
+    if missing:
+        raise dl.DataError(f"Missing feature columns: {missing}")
+
+    for column in feature_columns:
+        if column.startswith("target_speed_") or column == target:
+            raise dl.DataError("Target cannot be an input feature")
+
+    X = traffic[feature_columns].to_numpy(dtype=np.float64)
+    y = traffic[target].to_numpy(dtype=np.float64)
+
+    return X,y
 
 
 
