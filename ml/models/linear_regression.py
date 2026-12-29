@@ -8,14 +8,12 @@ from ml.models.error import ModelError
 from ml.eval.reports import Report
 from ml import config as c
 import numpy as np
+import pandas as pd
 import time
-
-from sklearn.linear_model import LinearRegression
-
 
 class LinearRegressionModel(Model):
 
-    def __init__(self,model_name: str = "Linear Regression",bias: float | None = None, w: float | None= None):
+    def __init__(self,model_name: str = "Linear Regression",bias: float | None = None, w: np.ndarray | None= None):
         super().__init__(model_name)
         self.bias = bias
         self.weight = w
@@ -101,3 +99,23 @@ if __name__ == "__main__":
 
     print(f"Training time: {training_time:.4f} s")
     print(f"Inference time: {inference_time * 1000:.4f} ms")
+
+    report.plot_train_vs_validation(training_result,validation_result)
+
+    station_id = 715898
+
+    station_data = val[val["station_id"] == station_id].sort_values("timestamp")
+    X_station,y_station = ft.extract_features_target(station_data,c.FEATURE_COLUMNS,c.TARGET_COLUMN)
+
+    station_pred = model.predict(X_station)
+
+    timestamps = (station_data["timestamp"] + pd.Timedelta(minutes=15)).to_numpy()
+
+    report.plot_actual_vs_predicted(timestamps,y_station,station_pred)
+
+    report.plot_residual_histogram(y_val,y_val_pred)
+    report.plot_prediction_scatter(y_val,y_val_pred)
+
+    importance = np.abs(model.weight * X_train.std(axis=0))
+
+    report.plot_feature_importance(c.FEATURE_COLUMNS,importance)
