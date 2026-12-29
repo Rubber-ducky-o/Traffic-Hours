@@ -1,11 +1,52 @@
 from ml.preprocessing import data_loader as dl
-from ml.preprocessing import data_cleaning as dc
 from ml.preprocessing import features as ft
 from ml.preprocessing import dataset as ds
+from ml.preprocessing import pipeline as pl
+from ml.models.base_model import Model
 from ml.eval import metrics as mt
-from . import error as err
+from ml.models.error import ModelError
+from ml.eval.reports import Report
+from ml import config as c
 import numpy as np
-import pandas as pd
+import time
+
+from sklearn.linear_model import LinearRegression
+
+
+class LinearRegressionModel(Model):
+
+    def __init__(self,model_name: str = "Linear Regression",bias: float | None = None, w: float | None= None):
+        super().__init__(model_name)
+        self.bias = bias
+        self.weight = w
+        self.is_fit = False
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+        theta, bias, w = least_sqr(X,y)
+        self.bias = bias
+        self.weight = w
+        self.is_fit = True
+        return
+
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        if not self.is_fit:
+           raise ModelError(self.model_name,"Data has not be fit")
+        y_hat = X @ self.weight + self.bias
+        return y_hat
+
+
+
+def least_sqr(X: np.ndarray, y: np.ndarray) -> tuple[np.ndarray,float,np.ndarray]:
+    ones = np.ones((X.shape[0],1))
+    X_b = np.hstack([ones,X])
+    L_p = np.linalg.lstsq(X_b,y,rcond=None)
+
+    theta = L_p[0]
+    bias = theta[0]
+    w = theta[1:]
+
+    return theta,bias,w
 
 
 def normal_eqn(X: np.ndarray,y: np.ndarray) -> tuple:
@@ -20,83 +61,43 @@ def normal_eqn(X: np.ndarray,y: np.ndarray) -> tuple:
     return theta, bias, w
 
 
-def predict(X: np.ndarray,w:np.ndarray,bias:float) -> np.ndarray:
-    y_hat = X @ w + bias
-    return y_hat
-
 
 if __name__ == "__main__":
-    X = np.array([[1],[2],[3],[4]])
-    y = np.array([3,5,7,9])
-
-    theta, bias, w= normal_eqn(X,y)
-
-    print("Theta:",theta)
-    print("Bias:",bias)
-    print("W:",w)
-    print("Predictions:",predict(X,w,bias))
 
     files = dl.find_traffic_files("data")
     traffic = dl.load_traffic(files[0])
-    filtered = dc.filter_lane_types(traffic,["ML"])
-    filtered = dc.convert_timestamps(filtered)
-    sorted_traffic = dc.sort_traffic(filtered)
-    featured = ft.add_time_features(sorted_traffic)
-    featured = ft.add_cyclicial_features(featured)
-    featured = ft.add_speed_lag(featured,[1,2,3,6,12])
-    featured = ft.rolling_features(featured,[3,6,12])
-    featured = ft.add_speed_targets(featured,[1,3,6,12])
-    prepared = ds.prepare_dataset(featured,"target_speed_15min")
 
-    features = ["Avg Speed",
-                "Total Flow",
-                "Avg Occupancy",
-                "time_sin",
-                "time_cos",
-                "day_sin",
-                "day_cos",
-                "speed_lag_1",
-                "speed_lag_2",
-                "speed_lag_3",
-                "speed_lag_6",
-                "speed_lag_12",
+    pipeline = pl.Pipeline()
+    data = pipeline.preprocess_data(traffic,c.TARGET_COLUMN)
 
-                "speed_rolling_mean_3",
-                "speed_rolling_mean_6",
-                "speed_rolling_mean_12",
-
-                "speed_rolling_std_3",
-                "speed_rolling_std_6",
-                "speed_rolling_std_12",
-
-                "speed_rolling_min_3",
-                "speed_rolling_min_6",
-                "speed_rolling_min_12",
-
-                "speed_rolling_max_3",
-                "speed_rolling_max_6",
-                "speed_rolling_max_12",
-
-                ]
-
-    target = "target_speed_15min"
-    train, val, test = ds.splitting_by_order(prepared)
-
-    X_train,y_train = ft.extract_features_target(train,features,target)
-
-    X_val,y_val = ft.extract_features_target(val,features,target)
+    train, val, test = ds.splitting_by_order(data)
 
 
-    theta, bias ,w = normal_eqn(X_train,y_train)
+    X_train,y_train = ft.extract_features_target(train,c.FEATURE_COLUMNS,c.TARGET_COLUMN)
 
-    y_hat = predict(X_val,w,bias)
+    X_val,y_val = ft.extract_features_target(val,c.FEATURE_COLUMNS,c.TARGET_COLUMN)
 
-    print("Linear Regression - 15-minute forcast")
-    print("Training observations:",len(X_train))
-    print("Validation observations:",len(X_val))
+    model = LinearRegressionModel()
 
-    print("MAE:",mt.MAE(y_val,y_hat))
-    print("MSE:",mt.MSE(y_val,y_hat))
-    print("RMSE:",mt.RMSE(y_val,y_hat))
+    start = time.perf_counter()
 
+    model.fit(X_train,y_train)
 
+    training_time = time.perf_counter() - start
+
+    start = time.perf_counter()
+
+    y_val_pred = model.predict(X_val)
+
+    inference_time = time.perf_counter() - start
+
+    y_train_pred = model.predict(X_train)
+
+    training_result = mt.evalute_reg(y_train,y_train_pred)
+    validation_result = mt.evalute_reg(y_val,y_val_pred)
+
+    report = Report(model.model_name)
+    report.print_results(training_result,validation_result)
+
+    print(f"Training time: {training_time:.4f} s")
+    print(f"Inference time: {inference_time * 1000:.4f} ms")

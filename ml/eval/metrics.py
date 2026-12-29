@@ -3,7 +3,6 @@ from ml.preprocessing import data_cleaning as dc
 from ml.preprocessing import features as ft
 from ml.preprocessing import dataset as ds
 from ml.models import error as err
-from ml.models import baseline as bl
 
 import numpy as np
 import pandas as pd
@@ -43,6 +42,7 @@ def MAE(y_true: np.ndarray, y_hat: np.ndarray) -> float:
 
 
 def MSE(y_true: np.ndarray,y_hat: np.ndarray) -> float:
+
     validate_inputs("MSE",y_true,y_hat)
 
     N = len(y_true)
@@ -53,8 +53,21 @@ def MSE(y_true: np.ndarray,y_hat: np.ndarray) -> float:
 
 
 def RMSE(y_true: np.ndarray,y_hat: np.ndarray) -> float:
+
     validate_inputs("RSME",y_true,y_hat)
+
     return np.sqrt(MSE(y_true,y_hat))
+
+def evalute_reg(y_true: np.ndarray,y_pred: np.ndarray) -> dict[str,float]:
+
+    keys = ["MAE","MSE","RMSE"]
+    data = dict.fromkeys(keys)
+
+    data["MAE"] = MAE(y_true,y_pred)
+    data["MSE"] = MSE(y_true,y_pred)
+    data["RMSE"] = RMSE(y_true,y_pred)
+
+    return data
 
 
 if __name__=="__main__":
