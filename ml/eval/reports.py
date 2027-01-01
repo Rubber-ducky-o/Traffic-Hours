@@ -167,9 +167,64 @@ class Report:
         plt.tight_layout()
         plt.show()
 
+    def print_tuning(self,results: list[dict],best: dict) -> None:
+
+        print(f"\n{self.model_name} - Grid Search")
+        print("-" * 65)
+
+        for result in results:
+            metrics = result["validation_metrics"]
+
+            print(f"{str(result['params']):<25} | "
+                  f"MAE: {metrics['MAE']:.4f}"
+                  f"RMSE: {metrics['RMSE']:.4f}"
+
+                  )
+
+        print("\nBest parameters:", best["params"])
+
+        self.print_results(
+            best["training_metrics"],
+            best["validation_metrics"]
+        )
+
+        print(f"Training time: {best['training_time']:.4f} s")
+        print(f"Inference time: {best['inference_time'] * 1000:.4f} ms")
 
 
+    def plot_tuning_results(self,results: list[dict],param_name: str = "alpha",metric: str = "MAE") -> None:
+        sort_results = sorted(results,key=lambda result: result["params"][param_name])
 
+        params = [r["params"][param_name] for r in sort_results]
 
+        train_metrics = [r["training_metrics"][metric] for r in sort_results]
 
+        val_metrics = [r["validation_metrics"][metric] for r in sort_results]
+
+        best_index = np.argmin(val_metrics)
+
+        best_param = params[best_index]
+
+        fig,ax = plt.subplots(figsize=(10,5))
+
+        ax.plot(params,train_metrics,marker="o",label="Training")
+
+        ax.plot(params,val_metrics,marker="o",label="Validation")
+
+        ax.axvline(best_param,color="red",linestyle="--",label=f"Best {param_name}: {best_param}")
+
+        if all(p > 0 for p in params):
+            ax.set_xscale("log")
+
+        unit = "mph²" if metric == "MSE" else "mph"
+
+        ax.set_title(f"{self.model_name} - Hyperparameter Tuning")
+        ax.set_xlabel(param_name)
+        ax.set_ylabel(f"{metric} ({unit})")
+
+        ax.legend()
+        ax.grid(True,alpha=0.2)
+
+        plt.tight_layout()
+        plt.show()
 

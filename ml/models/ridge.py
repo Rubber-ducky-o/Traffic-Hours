@@ -8,6 +8,7 @@ from ml.models.error import ModelError
 from ml.eval.reports import Report
 from ml.models.scaler import StandardScaler
 from ml import config as c
+from ml.eval import hypertuning as ht
 import numpy as np
 import pandas as pd
 import time
@@ -32,7 +33,7 @@ class Ridge(Model):
         if not self.is_fit:
             raise ModelError("Ridge Regression","Model is not fit to predict")
 
-        X_s = self.scaler.fit_transform(X)
+        X_s = self.scaler.transform(X)
 
         return X_s @ self.weight + self.bias
 
@@ -56,3 +57,31 @@ class Ridge(Model):
         w = theta[1:]
 
         return theta, bias, w
+
+
+if __name__== "__main__":
+
+    files = dl.find_traffic_files("data")
+    traffic = dl.load_traffic(files[0])
+
+    pipeline = pl.Pipeline()
+
+    data = pipeline.preprocess_data(traffic, c.TARGET_COLUMN)
+
+    train,val,test = ds.splitting_by_order(data)
+
+    X_train, y_train = ft.extract_features_target(train,c.FEATURE_COLUMNS,c.TARGET_COLUMN)
+
+    X_val, y_val = ft.extract_features_target(val,c.FEATURE_COLUMNS,c.TARGET_COLUMN)
+    param_grid = {
+        "alpha" : [0.1,1.0,10.0,100.0,1000.0,10000.0]
+    }
+
+    results = ht.grid_search(Ridge,param_grid,X_train,y_train,X_val,y_val)
+    best = ht.best_result(results,metric="MAE")
+
+    report = Report("Ridge Regression")
+    report.print_tuning(results,best)
+    report.plot_tuning_results(results,param_name="alpha",metric="MAE")
+
+
